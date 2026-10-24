@@ -42,7 +42,7 @@ function isMissingColumn(error: { code?: string } | null): boolean {
 const PERSON_COLUMNS =
 	'id,name,instagram,pronouns,disciplines,notes,added_manually,added_by,created_at';
 const APPEARANCE_COLUMNS =
-	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,reached_out_by,outcome_notes,from_application,created_at';
+	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outcome_notes,from_application,created_at';
 
 const empty = {
 	bookings: [] as Booking[],
@@ -334,7 +334,12 @@ export const actions: Actions = {
 		if (!show) error(404, 'Show not found');
 
 		const field = form.get('field');
-		if (field !== 'dropped' && field !== 'busy' && field !== 'should_rebook') {
+		if (
+			field !== 'dropped' &&
+			field !== 'busy' &&
+			field !== 'should_rebook' &&
+			field !== 'returning'
+		) {
 			return fail(400, { actionError: 'Invalid field' });
 		}
 
@@ -390,6 +395,7 @@ export const actions: Actions = {
 				dropped: form.get('dropped') === 'true',
 				busy: form.get('busy') === 'true',
 				should_rebook: form.get('should_rebook') === 'true',
+				returning: form.get('returning') === 'true',
 				updated_at: new Date().toISOString()
 			});
 			if (failure) return fail(failure.status, failure);
@@ -447,6 +453,7 @@ export const actions: Actions = {
 				dropped: source.dropped,
 				busy: source.busy,
 				should_rebook: source.should_rebook,
+				returning: source.returning,
 				reached_out_by: source.reached_out_by,
 				outcome_notes: source.outcome_notes,
 				from_application: source.from_application

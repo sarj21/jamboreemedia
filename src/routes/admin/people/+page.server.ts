@@ -9,7 +9,7 @@ const PAGE_SIZE = 50;
 const PERSON_COLUMNS =
 	'id,name,instagram,pronouns,disciplines,notes,added_manually,added_by,created_at';
 const APPEARANCE_COLUMNS =
-	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,reached_out_by,outcome_notes,from_application,created_at';
+	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outcome_notes,from_application,created_at';
 
 /** Look up city/venue per ISO date so the list can show where they have been. */
 function showMetaByDate(

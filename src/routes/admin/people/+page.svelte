@@ -135,7 +135,8 @@
 										{#if a.tier}<span class="chip-tier">{a.tier}</span>{/if}
 										{#if a.busy}<span class="chip-flag chip-busy">Busy</span>{/if}
 										{#if a.dropped}<span class="chip-flag chip-dropped">Dropped</span>{/if}
-										{#if a.should_rebook}<span class="chip-flag chip-back">Rebook</span>{/if}
+										{#if a.should_rebook}<span class="chip-flag chip-back">To rebook</span>{/if}
+										{#if a.returning}<span class="chip-flag chip-returning">Returning</span>{/if}
 									</span>
 								{/each}
 							</div>
@@ -282,6 +283,11 @@
 
 	.chip-back {
 		background: #7dc36e;
+		color: var(--black);
+	}
+
+	.chip-returning {
+		background: #5ec8e5;
 		color: var(--black);
 	}
 

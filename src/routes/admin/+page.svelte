@@ -617,7 +617,7 @@
 										</div>
 
 										<!--
-										All three flags are always available. Dropping is not
+										All four flags are always available. Dropping is not
 										only a post-show thing: someone booked for a show can
 										drop out a week beforehand, and hiding the button until
 										the date had passed would make that unrecordable.
@@ -641,8 +641,15 @@
 												p.appearance.id,
 												'should_rebook',
 												p.appearance.should_rebook,
-												'Rebook',
+												'To rebook',
 												'tri-back'
+											)}
+											{@render flagButton(
+												p.appearance.id,
+												'returning',
+												p.appearance.returning,
+												'Returning',
+												'tri-returning'
 											)}
 										</div>
 
@@ -686,7 +693,10 @@
 												<span class="state-tag tag-dropped">Dropped</span>
 											{/if}
 											{#if p.appearance.should_rebook}
-												<span class="state-tag tag-back">Rebook</span>
+												<span class="state-tag tag-back">To rebook</span>
+											{/if}
+											{#if p.appearance.returning}
+												<span class="state-tag tag-returning">Returning</span>
 											{/if}
 											{#if p.added_manually}
 												<span class="state-tag tag-manual">Added by {p.added_by ?? 'us'}</span>
@@ -932,7 +942,17 @@
 														checked={p.appearance.should_rebook}
 														class="h-4 w-4"
 													/>
-													Should rebook
+													To rebook
+												</label>
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="returning"
+														value="true"
+														checked={p.appearance.returning}
+														class="h-4 w-4"
+													/>
+													Returning
 												</label>
 												<label class="flex items-center gap-2 text-sm text-white/80">
 													<input
@@ -1200,6 +1220,10 @@
 		background: #7dc36e;
 	}
 
+	.tri-returning {
+		background: #5ec8e5;
+	}
+
 	.tri-busy {
 		background: var(--yellow);
 	}
@@ -1309,6 +1333,11 @@
 
 	.tag-back {
 		background: #7dc36e;
+		color: var(--black);
+	}
+
+	.tag-returning {
+		background: #5ec8e5;
 		color: var(--black);
 	}
 

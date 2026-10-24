@@ -82,6 +82,8 @@ export type Appearance = {
 	dropped: boolean;
 	/** Post-show: we want to book them again. */
 	should_rebook: boolean;
+	/** They have been on the show before and were rebooked. */
+	returning: boolean;
 	reached_out_by: string | null;
 	outcome_notes: string | null;
 	from_application: boolean;
