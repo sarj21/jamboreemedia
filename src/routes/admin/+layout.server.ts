@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutServerLoad } from './$types';
-import { sessionCookie, readSession } from '$lib/admin';
+import { adminUsers, sessionCookie, readSession } from '$lib/admin';
 
 const LOGIN_PATH = '/admin/login';
 
@@ -18,5 +18,11 @@ export const load: LayoutServerLoad = async ({ cookies, url }) => {
 	}
 
 	// Which of us is signed in, so edits can be attributed.
-	return { authed: session !== null, username: session?.username ?? null };
+	return {
+		authed: session !== null,
+		username: session?.username ?? null,
+		// Names only, for the "Added by" / "Reached out by" pickers. Passwords
+		// never leave the server, and the list is empty on the logged-out page.
+		users: session ? adminUsers().map((user) => user.name) : []
+	};
 };

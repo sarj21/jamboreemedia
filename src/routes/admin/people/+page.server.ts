@@ -63,12 +63,13 @@ export const load: PageServerLoad = async ({ url }) => {
 		.order('name', { ascending: true })
 		.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
 
-	// Names and handles, case-insensitively. The parenthesised form is
-	// required: without it PostgREST reads the comma as a column separator and
-	// fails with "column people.orname does not exist".
+	// Names and handles, case-insensitively. PostgREST needs the conditions
+	// comma-separated but unparenthesised here: supabase-js wraps the filter in
+	// its own parentheses, so adding a second pair produces `or=((...))`, which
+	// PostgREST rejects with "failed to parse logic tree".
 	const term = searchTerm(q);
 	if (term) {
-		query = query.or(`(name.ilike.*${term}*,instagram.ilike.*${term}*)`);
+		query = query.or(`name.ilike.*${term}*,instagram.ilike.*${term}*`);
 	}
 
 	const { data, error: queryError, count } = await query;

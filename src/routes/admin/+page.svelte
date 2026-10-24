@@ -7,6 +7,9 @@
 	import type { Show } from '$lib/show';
 
 	import { enhance } from '$app/forms';
+	import { flip } from 'svelte/animate';
+	import { prefersReducedMotion } from 'svelte/motion';
+	import { slide } from 'svelte/transition';
 
 	type AddResult = {
 		addError?: string;
@@ -48,6 +51,11 @@
 	const showList = $derived(data.showList as Show[]);
 	const allShows = $derived(showList.filter((s) => showSlug(s.showDate ?? s.date) !== selected));
 
+	// Configured admin names for the attribution pickers, and how long the
+	// reorder/removal animations run (none when reduced motion is requested).
+	const users = $derived((data.users as string[] | undefined) ?? []);
+	const motionDuration = $derived(prefersReducedMotion.current ? 0 : 220);
+
 	const selectedShow = $derived(showList.find((s) => showSlug(s.showDate ?? s.date) === selected));
 
 	const showMeta = $derived(
@@ -79,6 +87,34 @@
 		const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 		const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 		return `${day}, ${time}`;
+	}
+
+	/** "steven" -> "Steven", for the attribution dropdowns. */
+	function displayUser(name: string): string {
+		return name.charAt(0).toUpperCase() + name.slice(1);
+	}
+
+	/** Whether a stored attribution refers to this account, ignoring case. */
+	function matchesUser(value: string | null, user: string): boolean {
+		return (value ?? '').trim().toLowerCase() === user.toLowerCase();
+	}
+
+	/**
+	 * A stored attribution that is not a configured account, so an older value
+	 * stays selectable instead of silently resetting when the row is saved.
+	 */
+	function legacyUser(value: string | null): string | null {
+		const text = (value ?? '').trim();
+		if (!text) return null;
+		return users.some((user) => matchesUser(text, user)) ? null : text;
+	}
+
+	/** Border/background tone for a row, by status and dropped flag. */
+	function rowTone(p: PersonWithAppearance): string {
+		if (p.appearance.dropped) return 'border-[var(--red)] bg-[var(--red)]/10';
+		if (p.appearance.status === 'booked') return 'border-[#7dc36e] bg-[#7dc36e]/10';
+		if (p.appearance.status === 'considering') return 'border-[var(--yellow)] bg-white/10';
+		return 'border-white/10 bg-white/5';
 	}
 
 	function pageUrl(next: number): string {
@@ -371,13 +407,16 @@
 									>
 										Added by
 									</label>
-									<input
-										type="text"
-										id="added-by"
-										name="added_by"
-										placeholder="Who contacted them"
-										class="field"
-									/>
+									<div class="select-wrap">
+										<select id="added-by" name="added_by" class="field select">
+											<option value="">Not set</option>
+											{#each users as user (user)}
+												<option value={user} selected={data.username === user}>
+													{displayUser(user)}
+												</option>
+											{/each}
+										</select>
+									</div>
 								</div>
 							</div>
 
@@ -454,13 +493,14 @@
 									>
 										Reached out by
 									</label>
-									<input
-										type="text"
-										id="add-reached"
-										name="reached_out_by"
-										placeholder="Who spoke to them"
-										class="field"
-									/>
+									<div class="select-wrap">
+										<select id="add-reached" name="reached_out_by" class="field select">
+											<option value="">Not set</option>
+											{#each users as user (user)}
+												<option value={user}>{displayUser(user)}</option>
+											{/each}
+										</select>
+									</div>
 								</div>
 							{/if}
 
@@ -492,469 +532,499 @@
 					{/if}
 				</div>
 
-				{#if people.length === 0}
-					<p
-						class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70"
-					>
-						{#if scope === 'booked'}
-							Nobody booked on this show yet.
-						{:else if scope === 'considering'}
-							Nobody being considered.
-						{:else}
-							Nobody in this list.
-						{/if}
-					</p>
-				{:else}
-					<ul class="m-0 flex list-none flex-col gap-3 p-0">
-						{#each people as p (p.appearance.id)}
-							<li
-								class="border-2 px-3 py-2 {p.appearance.dropped
-									? 'border-[var(--red)] bg-[var(--red)]/10'
-									: p.appearance.status === 'booked'
-										? 'border-[#7dc36e] bg-[#7dc36e]/10'
-										: p.appearance.status === 'considering'
-											? 'border-[var(--yellow)] bg-white/10'
-											: 'border-white/10 bg-white/5'}"
-							>
-								<!--
+				{#key `${selected}-${scope}-${page}`}
+					{#if people.length === 0}
+						<p
+							class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70"
+						>
+							{#if scope === 'booked'}
+								Nobody booked on this show yet.
+							{:else if scope === 'considering'}
+								Nobody being considered.
+							{:else}
+								Nobody in this list.
+							{/if}
+						</p>
+					{:else}
+						<ul class="m-0 flex list-none flex-col gap-3 p-0">
+							{#each people as p (p.appearance.id)}
+								<li
+									animate:flip={{ duration: motionDuration }}
+									out:slide={{ duration: motionDuration }}
+									class="border-2 px-3 py-2 motion-safe:transition-colors motion-safe:duration-200 {rowTone(
+										p
+									)}"
+								>
+									<!--
 									Three separate groups: status, tier, then flags. They are
 									boxed rather than just spaced so the boundaries survive
 									wrapping onto a second line on a phone.
 								-->
-								<div class="flex flex-wrap items-center gap-2">
-									<div class="control-group">
-										<!--
+									<div class="flex flex-wrap items-center gap-2">
+										<div class="control-group">
+											<!--
 										The four statuses, labelled rather than initialed: "A"
 										and "B" side by side are ambiguous about which is which.
 										Short labels so the group fits a phone; the full name
 										stays in the aria-label and tooltip.
 									-->
-										<form method="POST" action="?/status" use:enhance class="flex gap-1">
-											<input type="hidden" name="appearance" value={p.appearance.id} />
-											<input type="hidden" name="show" value={selected} />
-											{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+											<form method="POST" action="?/status" use:enhance class="flex gap-1">
+												<input type="hidden" name="appearance" value={p.appearance.id} />
+												<input type="hidden" name="show" value={selected} />
+												{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+													<button
+														type="submit"
+														name="status"
+														{value}
+														aria-pressed={p.appearance.status === value}
+														aria-label="{label} for {p.name}"
+														title={label}
+														class="tri tri-labelled {p.appearance.status === value
+															? `tri-on tri-${value}`
+															: ''}"
+													>
+														{STATUS_SHORT_LABEL[value as Status]}
+													</button>
+												{/each}
+											</form>
+										</div>
+
+										<div class="control-group">
+											<form method="POST" action="?/tier" use:enhance class="flex gap-1">
+												<input type="hidden" name="appearance" value={p.appearance.id} />
+												<input type="hidden" name="show" value={selected} />
 												<button
 													type="submit"
-													name="status"
-													{value}
-													aria-pressed={p.appearance.status === value}
-													aria-label="{label} for {p.name}"
-													title={label}
-													class="tri tri-labelled {p.appearance.status === value
-														? `tri-on tri-${value}`
-														: ''}"
+													name="tier"
+													value="big"
+													aria-pressed={p.appearance.tier === 'big'}
+													aria-label="Big name for {p.name}"
+													class="tri tri-labelled {p.appearance.tier === 'big'
+														? 'tri-on tri-big'
+														: ''}">👑 Big</button
 												>
-													{STATUS_SHORT_LABEL[value as Status]}
-												</button>
-											{/each}
-										</form>
-									</div>
+												<button
+													type="submit"
+													name="tier"
+													value="small"
+													aria-pressed={p.appearance.tier === 'small'}
+													aria-label="Small name for {p.name}"
+													class="tri tri-labelled {p.appearance.tier === 'small'
+														? 'tri-on tri-small'
+														: ''}">🐭 Small</button
+												>
+											</form>
+										</div>
 
-									<div class="control-group">
-										<form method="POST" action="?/tier" use:enhance class="flex gap-1">
-											<input type="hidden" name="appearance" value={p.appearance.id} />
-											<input type="hidden" name="show" value={selected} />
-											<button
-												type="submit"
-												name="tier"
-												value="big"
-												aria-pressed={p.appearance.tier === 'big'}
-												aria-label="Big name for {p.name}"
-												class="tri tri-labelled {p.appearance.tier === 'big'
-													? 'tri-on tri-big'
-													: ''}">👑 Big</button
-											>
-											<button
-												type="submit"
-												name="tier"
-												value="small"
-												aria-pressed={p.appearance.tier === 'small'}
-												aria-label="Small name for {p.name}"
-												class="tri tri-labelled {p.appearance.tier === 'small'
-													? 'tri-on tri-small'
-													: ''}">🐭 Small</button
-											>
-										</form>
-									</div>
-
-									<!--
+										<!--
 										All three flags are always available. Dropping is not
 										only a post-show thing: someone booked for a show can
 										drop out a week beforehand, and hiding the button until
 										the date had passed would make that unrecordable.
 									-->
-									<div class="control-group">
-										{@render flagButton(
-											p.appearance.id,
-											'busy',
-											p.appearance.busy,
-											'Busy',
-											'tri-busy'
-										)}
-										{@render flagButton(
-											p.appearance.id,
-											'dropped',
-											p.appearance.dropped,
-											'Dropped',
-											'tri-dropped'
-										)}
-										{@render flagButton(
-											p.appearance.id,
-											'should_rebook',
-											p.appearance.should_rebook,
-											'Rebook',
-											'tri-back'
-										)}
+										<div class="control-group">
+											{@render flagButton(
+												p.appearance.id,
+												'busy',
+												p.appearance.busy,
+												'Busy',
+												'tri-busy'
+											)}
+											{@render flagButton(
+												p.appearance.id,
+												'dropped',
+												p.appearance.dropped,
+												'Dropped',
+												'tri-dropped'
+											)}
+											{@render flagButton(
+												p.appearance.id,
+												'should_rebook',
+												p.appearance.should_rebook,
+												'Rebook',
+												'tri-back'
+											)}
+										</div>
+
+										<div class="ml-auto flex shrink-0 gap-1">
+											<button
+												type="button"
+												onclick={() => toggleEdit(p.appearance.id)}
+												aria-expanded={editing === p.appearance.id}
+												class="tri tri-labelled"
+												class:tri-on={editing === p.appearance.id}>✎ Edit</button
+											>
+											<button
+												type="button"
+												onclick={() => toggleTransfer(p.appearance.id)}
+												aria-expanded={transferring === p.appearance.id}
+												class="tri tri-labelled"
+												class:tri-on={transferring === p.appearance.id}>⇄ Move</button
+											>
+										</div>
 									</div>
 
-									<div class="ml-auto flex shrink-0 gap-1">
-										<button
-											type="button"
-											onclick={() => toggleEdit(p.appearance.id)}
-											aria-expanded={editing === p.appearance.id}
-											class="tri tri-labelled"
-											class:tri-on={editing === p.appearance.id}>✎ Edit</button
-										>
-										<button
-											type="button"
-											onclick={() => toggleTransfer(p.appearance.id)}
-											aria-expanded={transferring === p.appearance.id}
-											class="tri tri-labelled"
-											class:tri-on={transferring === p.appearance.id}>⇄ Move</button
-										>
-									</div>
-								</div>
-
-								<!-- Identity: full width on mobile so names never squeeze. -->
-								<div class="mt-2 min-w-0">
-									<!--
+									<!-- Identity: full width on mobile so names never squeeze. -->
+									<div class="mt-2 min-w-0">
+										<!--
 									items-center, not items-baseline: the tags are inline-flex
 									boxes, and a flex box baselines from its content rather than
 									its edge, so a 9px tag sat visibly high against an 18px
 									name.
 								-->
-									<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-										<span class="text-lg font-extrabold tracking-[-0.02em] uppercase">
-											{p.name}
-										</span>
-										{#if p.pronouns}
-											<span class="text-xs text-white/50">({p.pronouns})</span>
-										{/if}
-										{#if p.appearance.busy}
-											<span class="state-tag tag-busy">Busy</span>
-										{/if}
-										{#if p.appearance.dropped}
-											<span class="state-tag tag-dropped">Dropped</span>
-										{/if}
-										{#if p.appearance.should_rebook}
-											<span class="state-tag tag-back">Rebook</span>
-										{/if}
-										{#if p.added_manually}
-											<span class="state-tag tag-manual">Added by {p.added_by ?? 'us'}</span>
-										{/if}
-										{#if !p.appearance.from_application}
-											<span class="state-tag tag-manual">Added by hand</span>
-										{/if}
-									</div>
-
-									{#if p.instagram}
-										<a
-											href={instagramUrl(p.instagram)}
-											target="_blank"
-											rel="noopener noreferrer"
-											class="mt-0.5 inline-block text-sm text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
-										>
-											@{p.instagram}
-										</a>
-									{/if}
-
-									<div class="mt-0.5 text-[11px] text-white/35">
-										{#if p.appearance.reached_out_by}
-											Reached out by {p.appearance.reached_out_by} &middot;
-										{/if}
-										{submittedAt(p.appearance.created_at)}
-									</div>
-
-									{#if p.disciplines}
-										<div class="mt-0.5 text-xs text-white/40">{p.disciplines}</div>
-									{/if}
-
-									{#if p.notes}
-										<details class="mt-2">
-											<summary
-												class="cursor-pointer text-[11px] font-extrabold tracking-[2px] text-white/45 uppercase"
-											>
-												Notes
-											</summary>
-											<div
-												class="mt-2 border-l-4 border-[var(--yellow)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
-											>
-												{p.notes}
-											</div>
-										</details>
-									{/if}
-
-									{#if p.appearance.outcome_notes}
-										<div
-											class="mt-2 border-l-4 border-[var(--red)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
-										>
-											<span
-												class="mb-1 block text-[10px] font-extrabold tracking-[2px] text-[var(--red)] uppercase"
-											>
-												Outcome
+										<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+											<span class="text-lg font-extrabold tracking-[-0.02em] uppercase">
+												{p.name}
 											</span>
-											{p.appearance.outcome_notes}
+											{#if p.pronouns}
+												<span class="text-xs text-white/50">({p.pronouns})</span>
+											{/if}
+											{#if p.appearance.busy}
+												<span class="state-tag tag-busy">Busy</span>
+											{/if}
+											{#if p.appearance.dropped}
+												<span class="state-tag tag-dropped">Dropped</span>
+											{/if}
+											{#if p.appearance.should_rebook}
+												<span class="state-tag tag-back">Rebook</span>
+											{/if}
+											{#if p.added_manually}
+												<span class="state-tag tag-manual">Added by {p.added_by ?? 'us'}</span>
+											{/if}
+											{#if !p.appearance.from_application}
+												<span class="state-tag tag-manual">Added by hand</span>
+											{/if}
+										</div>
+
+										{#if p.instagram}
+											<a
+												href={instagramUrl(p.instagram)}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="mt-0.5 inline-block text-sm text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
+											>
+												@{p.instagram}
+											</a>
+										{/if}
+
+										<div class="mt-0.5 text-[11px] text-white/35">
+											{#if p.appearance.reached_out_by}
+												Reached out by {p.appearance.reached_out_by} &middot;
+											{/if}
+											{submittedAt(p.appearance.created_at)}
+										</div>
+
+										{#if p.disciplines}
+											<div class="mt-0.5 text-xs text-white/40">{p.disciplines}</div>
+										{/if}
+
+										{#if p.notes}
+											<details class="mt-2">
+												<summary
+													class="cursor-pointer text-[11px] font-extrabold tracking-[2px] text-white/45 uppercase"
+												>
+													Notes
+												</summary>
+												<div
+													class="mt-2 border-l-4 border-[var(--yellow)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
+												>
+													{p.notes}
+												</div>
+											</details>
+										{/if}
+
+										{#if p.appearance.outcome_notes}
+											<div
+												class="mt-2 border-l-4 border-[var(--red)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
+											>
+												<span
+													class="mb-1 block text-[10px] font-extrabold tracking-[2px] text-[var(--red)] uppercase"
+												>
+													Outcome
+												</span>
+												{p.appearance.outcome_notes}
+											</div>
+										{/if}
+									</div>
+
+									<!-- Edit drawer: every field on the person and this appearance. -->
+									{#if editing === p.appearance.id}
+										<form
+											method="POST"
+											action="?/edit"
+											use:enhance={() => {
+												return async ({ result, update }) => {
+													await update({ reset: false });
+													if (result.type === 'success') editing = null;
+												};
+											}}
+											class="mt-3 flex flex-col gap-3 border-t-2 border-white/10 pt-3"
+										>
+											<h3
+												class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
+											>
+												Edit {p.name}
+											</h3>
+
+											{#if editError}
+												<p
+													class="m-0 border-2 border-[var(--red)] bg-[var(--red)]/20 px-3 py-2 text-sm font-semibold"
+												>
+													{editError}
+												</p>
+											{/if}
+
+											<div class="grid gap-3 sm:grid-cols-2">
+												<div class="flex flex-col gap-1">
+													<label for="e-name-{p.appearance.id}" class="lbl">Name</label>
+													<input
+														type="text"
+														id="e-name-{p.appearance.id}"
+														name="name"
+														value={p.name}
+														class="field"
+													/>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-ig-{p.appearance.id}" class="lbl">Instagram</label>
+													<input
+														type="text"
+														id="e-ig-{p.appearance.id}"
+														name="instagram"
+														value={p.instagram ?? ''}
+														placeholder="@handle"
+														class="field"
+													/>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-pr-{p.appearance.id}" class="lbl">Pronouns</label>
+													<input
+														type="text"
+														id="e-pr-{p.appearance.id}"
+														name="pronouns"
+														value={p.pronouns ?? ''}
+														class="field"
+													/>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-disc-{p.appearance.id}" class="lbl">Disciplines</label>
+													<input
+														type="text"
+														id="e-disc-{p.appearance.id}"
+														name="disciplines"
+														value={p.disciplines ?? ''}
+														class="field"
+													/>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-status-{p.appearance.id}" class="lbl">Status</label>
+													<div class="select-wrap">
+														<select
+															id="e-status-{p.appearance.id}"
+															name="status"
+															class="field select"
+														>
+															{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+																<option {value} selected={p.appearance.status === value}
+																	>{label}</option
+																>
+															{/each}
+														</select>
+													</div>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-tier-{p.appearance.id}" class="lbl">Tier</label>
+													<div class="select-wrap">
+														<select id="e-tier-{p.appearance.id}" name="tier" class="field select">
+															<option value="" selected={p.appearance.tier === null}>Not set</option
+															>
+															{#each Object.entries(TIER_LABEL) as [value, label] (value)}
+																<option {value} selected={p.appearance.tier === value}
+																	>{label}</option
+																>
+															{/each}
+														</select>
+													</div>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-reached-{p.appearance.id}" class="lbl">Reached out by</label
+													>
+													<div class="select-wrap">
+														<select
+															id="e-reached-{p.appearance.id}"
+															name="reached_out_by"
+															class="field select"
+														>
+															<option value="" selected={!p.appearance.reached_out_by}>
+																Not set
+															</option>
+															{#each users as user (user)}
+																<option
+																	value={user}
+																	selected={matchesUser(p.appearance.reached_out_by, user)}
+																>
+																	{displayUser(user)}
+																</option>
+															{/each}
+															{#if legacyUser(p.appearance.reached_out_by)}
+																<option value={p.appearance.reached_out_by} selected>
+																	{p.appearance.reached_out_by}
+																</option>
+															{/if}
+														</select>
+													</div>
+												</div>
+												<div class="flex flex-col gap-1">
+													<label for="e-addedby-{p.appearance.id}" class="lbl">Added by</label>
+													<div class="select-wrap">
+														<select
+															id="e-addedby-{p.appearance.id}"
+															name="added_by"
+															class="field select"
+														>
+															<option value="" selected={!p.added_by}>Not set</option>
+															{#each users as user (user)}
+																<option value={user} selected={matchesUser(p.added_by, user)}>
+																	{displayUser(user)}
+																</option>
+															{/each}
+															{#if legacyUser(p.added_by)}
+																<option value={p.added_by} selected>{p.added_by}</option>
+															{/if}
+														</select>
+													</div>
+												</div>
+											</div>
+
+											<div class="flex flex-col gap-1">
+												<label for="e-notes-{p.appearance.id}" class="lbl">Notes</label>
+												<textarea id="e-notes-{p.appearance.id}" name="notes" rows="3" class="field"
+													>{p.notes ?? ''}</textarea
+												>
+											</div>
+
+											<div class="flex flex-col gap-1">
+												<label for="e-outcome-{p.appearance.id}" class="lbl">Outcome notes</label>
+												<textarea
+													id="e-outcome-{p.appearance.id}"
+													name="outcome_notes"
+													rows="2"
+													class="field">{p.appearance.outcome_notes ?? ''}</textarea
+												>
+											</div>
+
+											<div class="flex flex-wrap gap-4">
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="dropped"
+														value="true"
+														checked={p.appearance.dropped}
+														class="h-4 w-4"
+													/>
+													Dropped out
+												</label>
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="should_rebook"
+														value="true"
+														checked={p.appearance.should_rebook}
+														class="h-4 w-4"
+													/>
+													Should rebook
+												</label>
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="busy"
+														value="true"
+														checked={p.appearance.busy}
+														class="h-4 w-4"
+													/>
+													Busy that date
+												</label>
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="added_manually"
+														value="true"
+														checked={p.added_manually}
+														class="h-4 w-4"
+													/>
+													Added manually
+												</label>
+											</div>
+
+											<input type="hidden" name="person" value={p.id} />
+											<input type="hidden" name="appearance" value={p.appearance.id} />
+											<input type="hidden" name="show" value={selected} />
+
+											<div class="flex gap-2">
+												<button
+													type="submit"
+													class="bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold tracking-[2px] text-black uppercase transition-opacity hover:opacity-85"
+												>
+													Save
+												</button>
+												<button type="button" onclick={() => (editing = null)} class="page-btn"
+													>Cancel</button
+												>
+											</div>
+										</form>
+									{/if}
+
+									<!-- Move / copy to another show -->
+									{#if transferring === p.appearance.id}
+										<div class="mt-3 flex flex-col gap-2 border-t-2 border-white/10 pt-3">
+											<h3
+												class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
+											>
+												Move {p.name} to another show
+											</h3>
+
+											{#if allShows.length === 0}
+												<p class="m-0 text-sm text-white/50">
+													There is no other show to move them to yet.
+												</p>
+											{:else}
+												{#each allShows as target (showSlug(target.date))}
+													<div class="flex flex-wrap items-center gap-2">
+														<span class="text-sm text-white/75">
+															{target.date} &middot; {target.city}
+														</span>
+														<form method="POST" action="?/transfer" use:enhance class="shrink-0">
+															<input type="hidden" name="appearance" value={p.appearance.id} />
+															<input type="hidden" name="show" value={selected} />
+															<input type="hidden" name="target" value={showSlug(target.date)} />
+															<input type="hidden" name="mode" value="move" />
+															<button type="submit" class="tri tri-labelled">⇄ Move</button>
+														</form>
+														<form method="POST" action="?/transfer" use:enhance class="shrink-0">
+															<input type="hidden" name="appearance" value={p.appearance.id} />
+															<input type="hidden" name="show" value={selected} />
+															<input type="hidden" name="target" value={showSlug(target.date)} />
+															<input type="hidden" name="mode" value="copy" />
+															<button type="submit" class="tri tri-labelled">⧉ Copy</button>
+														</form>
+													</div>
+												{/each}
+											{/if}
+
+											<button
+												type="button"
+												onclick={() => (transferring = null)}
+												class="page-btn self-start"
+											>
+												Cancel
+											</button>
 										</div>
 									{/if}
-								</div>
-
-								<!-- Edit drawer: every field on the person and this appearance. -->
-								{#if editing === p.appearance.id}
-									<form
-										method="POST"
-										action="?/edit"
-										use:enhance={() => {
-											return async ({ result, update }) => {
-												await update({ reset: false });
-												if (result.type === 'success') editing = null;
-											};
-										}}
-										class="mt-3 flex flex-col gap-3 border-t-2 border-white/10 pt-3"
-									>
-										<h3
-											class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
-										>
-											Edit {p.name}
-										</h3>
-
-										{#if editError}
-											<p
-												class="m-0 border-2 border-[var(--red)] bg-[var(--red)]/20 px-3 py-2 text-sm font-semibold"
-											>
-												{editError}
-											</p>
-										{/if}
-
-										<div class="grid gap-3 sm:grid-cols-2">
-											<div class="flex flex-col gap-1">
-												<label for="e-name-{p.appearance.id}" class="lbl">Name</label>
-												<input
-													type="text"
-													id="e-name-{p.appearance.id}"
-													name="name"
-													value={p.name}
-													class="field"
-												/>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-ig-{p.appearance.id}" class="lbl">Instagram</label>
-												<input
-													type="text"
-													id="e-ig-{p.appearance.id}"
-													name="instagram"
-													value={p.instagram ?? ''}
-													placeholder="@handle"
-													class="field"
-												/>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-pr-{p.appearance.id}" class="lbl">Pronouns</label>
-												<input
-													type="text"
-													id="e-pr-{p.appearance.id}"
-													name="pronouns"
-													value={p.pronouns ?? ''}
-													class="field"
-												/>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-disc-{p.appearance.id}" class="lbl">Disciplines</label>
-												<input
-													type="text"
-													id="e-disc-{p.appearance.id}"
-													name="disciplines"
-													value={p.disciplines ?? ''}
-													class="field"
-												/>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-status-{p.appearance.id}" class="lbl">Status</label>
-												<div class="select-wrap">
-													<select
-														id="e-status-{p.appearance.id}"
-														name="status"
-														class="field select"
-													>
-														{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
-															<option {value} selected={p.appearance.status === value}
-																>{label}</option
-															>
-														{/each}
-													</select>
-												</div>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-tier-{p.appearance.id}" class="lbl">Tier</label>
-												<div class="select-wrap">
-													<select id="e-tier-{p.appearance.id}" name="tier" class="field select">
-														<option value="" selected={p.appearance.tier === null}>Not set</option>
-														{#each Object.entries(TIER_LABEL) as [value, label] (value)}
-															<option {value} selected={p.appearance.tier === value}>{label}</option
-															>
-														{/each}
-													</select>
-												</div>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-reached-{p.appearance.id}" class="lbl">Reached out by</label>
-												<input
-													type="text"
-													id="e-reached-{p.appearance.id}"
-													name="reached_out_by"
-													value={p.appearance.reached_out_by ?? ''}
-													class="field"
-												/>
-											</div>
-											<div class="flex flex-col gap-1">
-												<label for="e-addedby-{p.appearance.id}" class="lbl">Added by</label>
-												<input
-													type="text"
-													id="e-addedby-{p.appearance.id}"
-													name="added_by"
-													value={p.added_by ?? ''}
-													class="field"
-												/>
-											</div>
-										</div>
-
-										<div class="flex flex-col gap-1">
-											<label for="e-notes-{p.appearance.id}" class="lbl">Notes</label>
-											<textarea id="e-notes-{p.appearance.id}" name="notes" rows="3" class="field"
-												>{p.notes ?? ''}</textarea
-											>
-										</div>
-
-										<div class="flex flex-col gap-1">
-											<label for="e-outcome-{p.appearance.id}" class="lbl">Outcome notes</label>
-											<textarea
-												id="e-outcome-{p.appearance.id}"
-												name="outcome_notes"
-												rows="2"
-												class="field">{p.appearance.outcome_notes ?? ''}</textarea
-											>
-										</div>
-
-										<div class="flex flex-wrap gap-4">
-											<label class="flex items-center gap-2 text-sm text-white/80">
-												<input
-													type="checkbox"
-													name="dropped"
-													value="true"
-													checked={p.appearance.dropped}
-													class="h-4 w-4"
-												/>
-												Dropped out
-											</label>
-											<label class="flex items-center gap-2 text-sm text-white/80">
-												<input
-													type="checkbox"
-													name="should_rebook"
-													value="true"
-													checked={p.appearance.should_rebook}
-													class="h-4 w-4"
-												/>
-												Should rebook
-											</label>
-											<label class="flex items-center gap-2 text-sm text-white/80">
-												<input
-													type="checkbox"
-													name="busy"
-													value="true"
-													checked={p.appearance.busy}
-													class="h-4 w-4"
-												/>
-												Busy that date
-											</label>
-											<label class="flex items-center gap-2 text-sm text-white/80">
-												<input
-													type="checkbox"
-													name="added_manually"
-													value="true"
-													checked={p.added_manually}
-													class="h-4 w-4"
-												/>
-												Added manually
-											</label>
-										</div>
-
-										<input type="hidden" name="person" value={p.id} />
-										<input type="hidden" name="appearance" value={p.appearance.id} />
-										<input type="hidden" name="show" value={selected} />
-
-										<div class="flex gap-2">
-											<button
-												type="submit"
-												class="bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold tracking-[2px] text-black uppercase transition-opacity hover:opacity-85"
-											>
-												Save
-											</button>
-											<button type="button" onclick={() => (editing = null)} class="page-btn"
-												>Cancel</button
-											>
-										</div>
-									</form>
-								{/if}
-
-								<!-- Move / copy to another show -->
-								{#if transferring === p.appearance.id}
-									<div class="mt-3 flex flex-col gap-2 border-t-2 border-white/10 pt-3">
-										<h3
-											class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
-										>
-											Move {p.name} to another show
-										</h3>
-
-										{#if allShows.length === 0}
-											<p class="m-0 text-sm text-white/50">
-												There is no other show to move them to yet.
-											</p>
-										{:else}
-											{#each allShows as target (showSlug(target.date))}
-												<div class="flex flex-wrap items-center gap-2">
-													<span class="text-sm text-white/75">
-														{target.date} &middot; {target.city}
-													</span>
-													<form method="POST" action="?/transfer" use:enhance class="shrink-0">
-														<input type="hidden" name="appearance" value={p.appearance.id} />
-														<input type="hidden" name="show" value={selected} />
-														<input type="hidden" name="target" value={showSlug(target.date)} />
-														<input type="hidden" name="mode" value="move" />
-														<button type="submit" class="tri tri-labelled">⇄ Move</button>
-													</form>
-													<form method="POST" action="?/transfer" use:enhance class="shrink-0">
-														<input type="hidden" name="appearance" value={p.appearance.id} />
-														<input type="hidden" name="show" value={selected} />
-														<input type="hidden" name="target" value={showSlug(target.date)} />
-														<input type="hidden" name="mode" value="copy" />
-														<button type="submit" class="tri tri-labelled">⧉ Copy</button>
-													</form>
-												</div>
-											{/each}
-										{/if}
-
-										<button
-											type="button"
-											onclick={() => (transferring = null)}
-											class="page-btn self-start"
-										>
-											Cancel
-										</button>
-									</div>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				{/key}
 			</div>
 			{@render pagination(false)}
 		{:else if bookings.length === 0}
