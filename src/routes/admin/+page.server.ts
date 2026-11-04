@@ -1,13 +1,15 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect, type Cookies } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getSupabase } from '$lib/supabase';
-import { sessionCookie } from '$lib/admin';
+import { readSession, sessionCookie } from '$lib/admin';
 import { listActiveShows, listAllShows } from '$lib/shows-db';
 import { findShowBySlug, showKey, showSlug, type Show } from '$lib/show';
 import type { Booking } from '$lib/rows';
 import {
+	isOutreachStatus,
 	normalizeHandle,
 	STATUSES,
+	toOutreachStatus,
 	toStatus,
 	toTier,
 	type Appearance,
@@ -42,7 +44,7 @@ function isMissingColumn(error: { code?: string } | null): boolean {
 const PERSON_COLUMNS =
 	'id,name,instagram,pronouns,disciplines,notes,added_manually,added_by,created_at';
 const APPEARANCE_COLUMNS =
-	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outcome_notes,from_application,created_at';
+	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outreach_status,outcome_notes,outcome_notes_by,from_application,created_at';
 
 const empty = {
 	bookings: [] as Booking[],
@@ -86,6 +88,35 @@ function clampPage(raw: string | null): number {
 /** An appearance id from the form, validated as a positive integer. */
 function appearanceIdFrom(form: FormData): number {
 	return Number(form.get('appearance'));
+}
+
+/** The signed-in admin, for note and outreach attribution. */
+function currentUsername(cookies: Cookies): string | null {
+	return readSession(cookies.get(sessionCookie.name))?.username ?? null;
+}
+
+/** Read one appearance for the edit action, so we can detect real changes. */
+async function findAppearance(
+	show: Show,
+	appearanceId: number
+): Promise<{ appearance: Appearance | null; error: string | null }> {
+	if (!Number.isInteger(appearanceId) || appearanceId <= 0) {
+		return { appearance: null, error: 'Invalid appearance id' };
+	}
+
+	const { data, error } = await getSupabase()
+		.from('appearances')
+		.select(APPEARANCE_COLUMNS)
+		.eq('id', appearanceId)
+		.eq('show_date', showKey(show))
+		.maybeSingle();
+
+	if (error) {
+		console.error('appearance read failed:', error);
+		return { appearance: null, error: error.message };
+	}
+
+	return { appearance: (data as Appearance | null) ?? null, error: null };
 }
 
 /** What the admin page renders, before the show list is added. */
@@ -156,7 +187,7 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 		return count ?? 0;
 	};
 
-	const [allCount, appliedCount, consideringCount, bookedCount, passedCount] = await Promise.all([
+	const [allCount, appliedCount, consideringCount, bookedCount, noCount] = await Promise.all([
 		countFor('all'),
 		countFor('applied'),
 		countFor('considering'),
@@ -227,7 +258,7 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 				applied: appliedCount,
 				considering: consideringCount,
 				booked: bookedCount,
-				not_considering: passedCount
+				not_considering: noCount
 			},
 			people: lastRows.map(flatten).filter((p): p is PersonWithAppearance => p !== null),
 			total,
@@ -245,7 +276,7 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 			applied: appliedCount,
 			considering: consideringCount,
 			booked: bookedCount,
-			not_considering: passedCount
+			not_considering: noCount
 		},
 		people: rows.map(flatten).filter((p): p is PersonWithAppearance => p !== null),
 		total,
@@ -347,11 +378,35 @@ export const actions: Actions = {
 		return runPatch('flag', show, appearanceIdFrom(form), { [field]: value });
 	},
 
-	/** Edit every field on the person and their appearance for this show. */
-	edit: async ({ request, url }) => {
+	/** Move outreach progress forward, recording who marked reached out. */
+	outreach: async ({ request, url, cookies }) => {
 		const form = await request.formData();
 		const { show } = await resolveShow(url, form);
 		if (!show) error(404, 'Show not found');
+
+		const raw = form.get('outreach_status');
+		if (!isOutreachStatus(raw)) {
+			return fail(400, { actionError: 'Invalid outreach status' });
+		}
+
+		const username = currentUsername(cookies);
+		if (!username) return fail(401, { actionError: 'Sign in again to update outreach' });
+
+		return runPatch('outreach', show, appearanceIdFrom(form), {
+			outreach_status: raw,
+			reached_out_by: raw === 'need_to_reach_out' ? null : username,
+			updated_at: new Date().toISOString()
+		});
+	},
+
+	/** Edit every field on the person and their appearance for this show. */
+	edit: async ({ request, url, cookies }) => {
+		const form = await request.formData();
+		const { show } = await resolveShow(url, form);
+		if (!show) error(404, 'Show not found');
+
+		const username = currentUsername(cookies);
+		if (!username) return fail(401, { actionError: 'Sign in again to edit' });
 
 		const personId = Number(form.get('person'));
 		if (!Number.isInteger(personId) || personId <= 0) {
@@ -365,6 +420,45 @@ export const actions: Actions = {
 			const s = String(v ?? '').trim();
 			return s === '' ? null : s;
 		};
+
+		const appearanceId = appearanceIdFrom(form);
+		let appearancePatch: Record<string, unknown> | null = null;
+		if (Number.isInteger(appearanceId) && appearanceId > 0) {
+			const { appearance, error: readError } = await findAppearance(show, appearanceId);
+			if (readError) return fail(500, { actionError: readError });
+			if (!appearance) {
+				return fail(404, {
+					actionError: 'That row no longer exists. Reload to refresh the list.'
+				});
+			}
+
+			const nextNotes = trimmed(form.get('outcome_notes'));
+			const notesChanged = (nextNotes ?? '') !== (appearance.outcome_notes ?? '');
+			const nextOutreach = toOutreachStatus(
+				form.get('outreach_status'),
+				appearance.outreach_status
+			);
+			const outreachChanged = nextOutreach !== appearance.outreach_status;
+
+			appearancePatch = {
+				status: toStatus(form.get('status')),
+				tier: toTier(form.get('tier')),
+				outreach_status: nextOutreach,
+				outcome_notes: nextNotes,
+				dropped: form.get('dropped') === 'true',
+				busy: form.get('busy') === 'true',
+				should_rebook: form.get('should_rebook') === 'true',
+				returning: form.get('returning') === 'true',
+				updated_at: new Date().toISOString()
+			};
+
+			// Attribute the note only when its text really changed, so saving
+			// unrelated fields leaves the original author in place.
+			if (notesChanged) appearancePatch.outcome_notes_by = nextNotes ? username : null;
+			if (outreachChanged) {
+				appearancePatch.reached_out_by = nextOutreach === 'need_to_reach_out' ? null : username;
+			}
+		}
 
 		const { error: personError } = await getSupabase()
 			.from('people')
@@ -385,19 +479,8 @@ export const actions: Actions = {
 			return fail(500, { actionError: personError.message });
 		}
 
-		const appearanceId = appearanceIdFrom(form);
-		if (Number.isInteger(appearanceId) && appearanceId > 0) {
-			const failure = await patchAppearance('edit', show, appearanceId, {
-				status: toStatus(form.get('status')),
-				tier: toTier(form.get('tier')),
-				reached_out_by: trimmed(form.get('reached_out_by')),
-				outcome_notes: trimmed(form.get('outcome_notes')),
-				dropped: form.get('dropped') === 'true',
-				busy: form.get('busy') === 'true',
-				should_rebook: form.get('should_rebook') === 'true',
-				returning: form.get('returning') === 'true',
-				updated_at: new Date().toISOString()
-			});
+		if (appearancePatch) {
+			const failure = await patchAppearance('edit', show, appearanceId, appearancePatch);
 			if (failure) return fail(failure.status, failure);
 		}
 
@@ -455,7 +538,9 @@ export const actions: Actions = {
 				should_rebook: source.should_rebook,
 				returning: source.returning,
 				reached_out_by: source.reached_out_by,
+				outreach_status: source.outreach_status,
 				outcome_notes: source.outcome_notes,
+				outcome_notes_by: source.outcome_notes_by,
 				from_application: source.from_application
 			});
 
@@ -485,7 +570,7 @@ export const actions: Actions = {
 	},
 
 	/** Add someone by hand, optionally already on this show. */
-	add: async ({ request, url }) => {
+	add: async ({ request, url, cookies }) => {
 		const form = await request.formData();
 		const { show } = await resolveShow(url, form);
 		if (!show) error(404, 'Show not found');
@@ -538,7 +623,13 @@ export const actions: Actions = {
 
 		const onThisShow = form.get('on_this_show') === 'true';
 		if (onThisShow) {
+			const username = currentUsername(cookies);
+			if (!username) return fail(401, { actionError: 'Sign in again to add someone' });
+
 			const status = toStatus(form.get('status'));
+			const outreachStatus = toOutreachStatus(form.get('outreach_status'));
+			const outcomeNotes = trimmed(form.get('outcome_notes'));
+
 			const { error: appearanceError } = await getSupabase()
 				.from('appearances')
 				.insert({
@@ -546,8 +637,10 @@ export const actions: Actions = {
 					show_date: showKey(show),
 					status,
 					tier: toTier(form.get('tier')),
-					reached_out_by: trimmed(form.get('reached_out_by')),
-					outcome_notes: trimmed(form.get('outcome_notes')),
+					outreach_status: outreachStatus,
+					reached_out_by: outreachStatus === 'need_to_reach_out' ? null : username,
+					outcome_notes: outcomeNotes,
+					outcome_notes_by: outcomeNotes ? username : null,
 					from_application: false
 				});
 

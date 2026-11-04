@@ -6,7 +6,14 @@
  * in the database and return if the same date is added back.
  */
 import { getSupabase } from '$lib/supabase';
-import { rowToShow, showKey, showSlug, type Show, type ShowRow } from '$lib/show';
+import {
+	normalizeShowSlug,
+	rowToShow,
+	showKey,
+	showSlug,
+	type Show,
+	type ShowRow
+} from '$lib/show';
 
 const COLUMNS =
 	'show_date,city,city_color,venue,time,ticket_url,live,accepting_applications,booking_notes,archived';
@@ -62,8 +69,10 @@ export async function findShow(slug: string): Promise<Show | undefined> {
 		return undefined;
 	}
 
-	const target = slug.toLowerCase();
-	return ((data ?? []) as ShowRow[]).map(rowToShow).find((s) => showSlug(showKey(s)) === target);
+	const target = normalizeShowSlug(slug);
+	return ((data ?? []) as ShowRow[])
+		.map(rowToShow)
+		.find((s) => normalizeShowSlug(showSlug(showKey(s))) === target);
 }
 
 /** The show for an ISO date, archived or not. Used by admin transfer logic. */

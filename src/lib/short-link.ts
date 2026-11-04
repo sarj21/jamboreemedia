@@ -5,21 +5,20 @@
  * dragging the service-role key toward the browser. Anything that reads the
  * database lives in ./short-link.server.ts instead.
  */
-
-const MONTH_ABBR = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+import { showSlug } from '$lib/show';
 
 /**
  * Short slug for a show date: "2026-12-02" -> "dec2".
  *
- * No leading zero and no separator, so it stays easy to type from a phone or
- * read aloud. Note this is only unique per month-and-day: two shows on
- * 2 December in different years both produce "dec2". See
- * findShowByShortSlug in the server module for how that is resolved.
+ * This is the same slug used by /booked and /apply, so a show has one URL
+ * suffix everywhere. Note it is only unique per month-and-day: two shows on
+ * 2 December in different years both produce "dec2". See findShowByShortSlug
+ * in the server module for how that is resolved.
  */
 export function shortSlug(isoDate: string): string {
 	const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
 	if (!m) return '';
-	return `${MONTH_ABBR[Number(m[2]) - 1]}${Number(m[3])}`;
+	return showSlug(isoDate);
 }
 
 /**

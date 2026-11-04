@@ -1,6 +1,12 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
-	import { STATUS_LABEL, instagramUrl, isPastShow, type AppearanceWithShow } from '$lib/people';
+	import {
+		OUTREACH_LABEL,
+		STATUS_LABEL,
+		instagramUrl,
+		isPastShow,
+		type AppearanceWithShow
+	} from '$lib/people';
 
 	let { data }: PageProps = $props();
 
@@ -137,6 +143,11 @@
 										{#if a.dropped}<span class="chip-flag chip-dropped">Dropped</span>{/if}
 										{#if a.should_rebook}<span class="chip-flag chip-back">To rebook</span>{/if}
 										{#if a.returning}<span class="chip-flag chip-returning">Returning</span>{/if}
+										{#if a.outreach_status === 'reached_out' || a.outreach_status === 'confirmed'}
+											<span class="chip-flag chip-outreach-{a.outreach_status}">
+												{OUTREACH_LABEL[a.outreach_status]}
+											</span>
+										{/if}
 									</span>
 								{/each}
 							</div>
@@ -288,6 +299,16 @@
 
 	.chip-returning {
 		background: #5ec8e5;
+		color: var(--black);
+	}
+
+	.chip-outreach-reached_out {
+		background: #5ec8e5;
+		color: var(--black);
+	}
+
+	.chip-outreach-confirmed {
+		background: #7dc36e;
 		color: var(--black);
 	}
 

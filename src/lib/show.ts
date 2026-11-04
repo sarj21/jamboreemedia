@@ -207,7 +207,12 @@ const MONTHS_LONG = [
 	'December'
 ];
 
-/** Short URL slug for a show date, e.g. "2026-11-21" -> "nov-21". */
+/**
+ * URL slug for a show date, e.g. "2026-11-21" -> "nov21".
+ *
+ * Matches the short share links, so the same month-and-day slug works both as
+ * /nov21 and /booked/nov21.
+ */
 export function showSlug(date: string): string {
 	const d = parseISODate(date);
 	if (!d) {
@@ -218,15 +223,25 @@ export function showSlug(date: string): string {
 			return date.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 		}
 		const parsed = new Date(timestamp);
-		return `${MONTH_ABBR[parsed.getMonth()]}-${parsed.getDate()}`;
+		return `${MONTH_ABBR[parsed.getMonth()]}${parsed.getDate()}`;
 	}
-	return `${MONTH_ABBR[d.getMonth()]}-${d.getDate()}`;
+	return `${MONTH_ABBR[d.getMonth()]}${d.getDate()}`;
+}
+
+/**
+ * Normalize a show slug for comparison.
+ *
+ * Older links used a hyphen ("nov-21"). Stripping separators keeps those
+ * working while the generated URLs use the compact form.
+ */
+export function normalizeShowSlug(slug: string): string {
+	return slug.trim().toLowerCase().replace(/-/g, '');
 }
 
 export function findShowBySlug(shows: Show[], slug: string): Show | undefined {
-	const normalized = slug.toLowerCase();
+	const target = normalizeShowSlug(slug);
 	// Keyed on the ISO date so a slug can never resolve to the wrong show.
-	return shows.find((s) => showSlug(showKey(s)) === normalized);
+	return shows.find((s) => normalizeShowSlug(showSlug(showKey(s))) === target);
 }
 
 /** ISO date (yyyy-mm-dd) for storing in a Postgres date column. */

@@ -1,8 +1,15 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
 	import type { Booking } from '$lib/rows';
-	import type { PersonWithAppearance, Status } from '$lib/people';
-	import { STATUS_LABEL, STATUS_SHORT_LABEL, TIER_LABEL, instagramUrl } from '$lib/people';
+	import type { OutreachStatus, PersonWithAppearance, Status } from '$lib/people';
+	import {
+		OUTREACH_LABEL,
+		OUTREACH_SHORT_LABEL,
+		STATUS_LABEL,
+		STATUS_SHORT_LABEL,
+		TIER_LABEL,
+		instagramUrl
+	} from '$lib/people';
 	import { showSlug, isLive } from '$lib/show';
 	import type { Show } from '$lib/show';
 
@@ -37,7 +44,9 @@
 	const tableMissing = $derived(data.tableMissing as boolean);
 	const selected = $derived(data.selected as string);
 	const tab = $derived(data.tab as 'bookings' | 'people');
-	const scope = $derived(data.scope as 'applied' | 'considering' | 'booked' | 'all');
+	const scope = $derived(
+		data.scope as 'applied' | 'considering' | 'booked' | 'not_considering' | 'all'
+	);
 	const counts = $derived(data.counts as Record<'all' | Status, number>);
 	const page = $derived(data.page as number);
 	const total = $derived(data.total as number);
@@ -214,7 +223,7 @@
 
 		{#if tab === 'people'}
 			<nav class="flex flex-wrap gap-2" aria-label="Filter by status">
-				{#each [['applied', 'Applied'], ['considering', 'Considering'], ['booked', 'Booked'], ['not_considering', 'Passed'], ['all', 'All']] as const as [key, label] (key)}
+				{#each [['applied', 'Applied'], ['considering', 'Considering'], ['booked', 'Booked'], ['not_considering', 'No'], ['all', 'All']] as const as [key, label] (key)}
 					<a
 						href={scopeUrl(key)}
 						aria-current={scope === key ? 'true' : undefined}
@@ -488,19 +497,21 @@
 
 								<div class="flex flex-col gap-1">
 									<label
-										for="add-reached"
+										for="add-outreach"
 										class="text-xs font-extrabold tracking-[2px] text-white/70 uppercase"
 									>
-										Reached out by
+										Outreach
 									</label>
 									<div class="select-wrap">
-										<select id="add-reached" name="reached_out_by" class="field select">
-											<option value="">Not set</option>
-											{#each users as user (user)}
-												<option value={user}>{displayUser(user)}</option>
+										<select id="add-outreach" name="outreach_status" class="field select">
+											{#each Object.entries(OUTREACH_LABEL) as [value, label] (value)}
+												<option {value}>{label}</option>
 											{/each}
 										</select>
 									</div>
+									<p class="m-0 text-[11px] text-white/35">
+										Marking reached out or confirmed records the signed-in person.
+									</p>
 								</div>
 							{/if}
 
@@ -551,210 +562,250 @@
 								<li
 									animate:flip={{ duration: motionDuration }}
 									out:slide={{ duration: motionDuration }}
-									class="border-2 px-3 py-2 motion-safe:transition-colors motion-safe:duration-200 {rowTone(
+									class="border-2 px-3 py-3 motion-safe:transition-colors motion-safe:duration-200 {rowTone(
 										p
 									)}"
 								>
-									<!--
-									Three separate groups: status, tier, then flags. They are
-									boxed rather than just spaced so the boundaries survive
-									wrapping onto a second line on a phone.
-								-->
-									<div class="flex flex-wrap items-center gap-2">
-										<div class="control-group">
+									<div class="row-layout">
+										<!--
+										Name first on a phone, then controls, then notes. On desktop
+										the controls move into a right-hand column so the row reads
+										like a table instead of leaving dead space on the right.
+									-->
+										<div class="row-header">
 											<!--
-										The four statuses, labelled rather than initialed: "A"
-										and "B" side by side are ambiguous about which is which.
-										Short labels so the group fits a phone; the full name
-										stays in the aria-label and tooltip.
-									-->
-											<form method="POST" action="?/status" use:enhance class="flex gap-1">
-												<input type="hidden" name="appearance" value={p.appearance.id} />
-												<input type="hidden" name="show" value={selected} />
-												{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
-													<button
-														type="submit"
-														name="status"
-														{value}
-														aria-pressed={p.appearance.status === value}
-														aria-label="{label} for {p.name}"
-														title={label}
-														class="tri tri-labelled {p.appearance.status === value
-															? `tri-on tri-${value}`
-															: ''}"
-													>
-														{STATUS_SHORT_LABEL[value as Status]}
-													</button>
-												{/each}
-											</form>
-										</div>
-
-										<div class="control-group">
-											<form method="POST" action="?/tier" use:enhance class="flex gap-1">
-												<input type="hidden" name="appearance" value={p.appearance.id} />
-												<input type="hidden" name="show" value={selected} />
-												<button
-													type="submit"
-													name="tier"
-													value="big"
-													aria-pressed={p.appearance.tier === 'big'}
-													aria-label="Big name for {p.name}"
-													class="tri tri-labelled {p.appearance.tier === 'big'
-														? 'tri-on tri-big'
-														: ''}">👑 Big</button
-												>
-												<button
-													type="submit"
-													name="tier"
-													value="small"
-													aria-pressed={p.appearance.tier === 'small'}
-													aria-label="Small name for {p.name}"
-													class="tri tri-labelled {p.appearance.tier === 'small'
-														? 'tri-on tri-small'
-														: ''}">🐭 Small</button
-												>
-											</form>
-										</div>
-
-										<!--
-										All four flags are always available. Dropping is not
-										only a post-show thing: someone booked for a show can
-										drop out a week beforehand, and hiding the button until
-										the date had passed would make that unrecordable.
-									-->
-										<div class="control-group">
-											{@render flagButton(
-												p.appearance.id,
-												'busy',
-												p.appearance.busy,
-												'Busy',
-												'tri-busy'
-											)}
-											{@render flagButton(
-												p.appearance.id,
-												'dropped',
-												p.appearance.dropped,
-												'Dropped',
-												'tri-dropped'
-											)}
-											{@render flagButton(
-												p.appearance.id,
-												'should_rebook',
-												p.appearance.should_rebook,
-												'To rebook',
-												'tri-back'
-											)}
-											{@render flagButton(
-												p.appearance.id,
-												'returning',
-												p.appearance.returning,
-												'Returning',
-												'tri-returning'
-											)}
-										</div>
-
-										<div class="ml-auto flex shrink-0 gap-1">
-											<button
-												type="button"
-												onclick={() => toggleEdit(p.appearance.id)}
-												aria-expanded={editing === p.appearance.id}
-												class="tri tri-labelled"
-												class:tri-on={editing === p.appearance.id}>✎ Edit</button
-											>
-											<button
-												type="button"
-												onclick={() => toggleTransfer(p.appearance.id)}
-												aria-expanded={transferring === p.appearance.id}
-												class="tri tri-labelled"
-												class:tri-on={transferring === p.appearance.id}>⇄ Move</button
-											>
-										</div>
-									</div>
-
-									<!-- Identity: full width on mobile so names never squeeze. -->
-									<div class="mt-2 min-w-0">
-										<!--
-									items-center, not items-baseline: the tags are inline-flex
-									boxes, and a flex box baselines from its content rather than
-									its edge, so a 9px tag sat visibly high against an 18px
-									name.
-								-->
-										<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-											<span class="text-lg font-extrabold tracking-[-0.02em] uppercase">
-												{p.name}
-											</span>
-											{#if p.pronouns}
-												<span class="text-xs text-white/50">({p.pronouns})</span>
-											{/if}
-											{#if p.appearance.busy}
-												<span class="state-tag tag-busy">Busy</span>
-											{/if}
-											{#if p.appearance.dropped}
-												<span class="state-tag tag-dropped">Dropped</span>
-											{/if}
-											{#if p.appearance.should_rebook}
-												<span class="state-tag tag-back">To rebook</span>
-											{/if}
-											{#if p.appearance.returning}
-												<span class="state-tag tag-returning">Returning</span>
-											{/if}
-											{#if p.added_manually}
-												<span class="state-tag tag-manual">Added by {p.added_by ?? 'us'}</span>
-											{/if}
-											{#if !p.appearance.from_application}
-												<span class="state-tag tag-manual">Added by hand</span>
-											{/if}
-										</div>
-
-										{#if p.instagram}
-											<a
-												href={instagramUrl(p.instagram)}
-												target="_blank"
-												rel="noopener noreferrer"
-												class="mt-0.5 inline-block text-sm text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
-											>
-												@{p.instagram}
-											</a>
-										{/if}
-
-										<div class="mt-0.5 text-[11px] text-white/35">
-											{#if p.appearance.reached_out_by}
-												Reached out by {p.appearance.reached_out_by} &middot;
-											{/if}
-											{submittedAt(p.appearance.created_at)}
-										</div>
-
-										{#if p.disciplines}
-											<div class="mt-0.5 text-xs text-white/40">{p.disciplines}</div>
-										{/if}
-
-										{#if p.notes}
-											<details class="mt-2">
-												<summary
-													class="cursor-pointer text-[11px] font-extrabold tracking-[2px] text-white/45 uppercase"
-												>
-													Notes
-												</summary>
-												<div
-													class="mt-2 border-l-4 border-[var(--yellow)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
-												>
-													{p.notes}
-												</div>
-											</details>
-										{/if}
-
-										{#if p.appearance.outcome_notes}
-											<div
-												class="mt-2 border-l-4 border-[var(--red)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
-											>
-												<span
-													class="mb-1 block text-[10px] font-extrabold tracking-[2px] text-[var(--red)] uppercase"
-												>
-													Outcome
+											items-center, not items-baseline: the tags are inline-flex
+											boxes, and a flex box baselines from its content rather than
+											its edge, so a 9px tag sat visibly high against an 18px
+											name.
+										-->
+											<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+												<span class="text-lg font-extrabold tracking-[-0.02em] uppercase">
+													{p.name}
 												</span>
-												{p.appearance.outcome_notes}
+												{#if p.pronouns}
+													<span class="text-xs text-white/50">({p.pronouns})</span>
+												{/if}
+												{#if p.appearance.busy}
+													<span class="state-tag tag-busy">Busy</span>
+												{/if}
+												{#if p.appearance.dropped}
+													<span class="state-tag tag-dropped">Dropped</span>
+												{/if}
+												{#if p.appearance.should_rebook}
+													<span class="state-tag tag-back">To rebook</span>
+												{/if}
+												{#if p.appearance.returning}
+													<span class="state-tag tag-returning">Returning</span>
+												{/if}
+												{#if p.added_manually}
+													<span class="state-tag tag-manual">Added by {p.added_by ?? 'us'}</span>
+												{/if}
+												{#if !p.appearance.from_application}
+													<span class="state-tag tag-manual">Added by hand</span>
+												{/if}
 											</div>
-										{/if}
+
+											{#if p.instagram}
+												<a
+													href={instagramUrl(p.instagram)}
+													target="_blank"
+													rel="noopener noreferrer"
+													class="mt-0.5 inline-block text-sm text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
+												>
+													@{p.instagram}
+												</a>
+											{/if}
+
+											<div class="mt-0.5 text-[11px] text-white/35">
+												{#if p.appearance.reached_out_by}
+													{p.appearance.outreach_status === 'confirmed'
+														? 'Confirmed by'
+														: 'Reached out by'}
+													{displayUser(p.appearance.reached_out_by)} &middot;
+												{/if}
+												{submittedAt(p.appearance.created_at)}
+											</div>
+										</div>
+
+										<div class="row-controls">
+											<div class="controls-line">
+												<div class="control-group">
+													<!--
+														The four statuses, labelled rather than initialed: "A"
+														and "B" side by side are ambiguous about which is which.
+														Short labels so the group fits a phone; the full name
+														stays in the aria-label and tooltip.
+													-->
+													<form method="POST" action="?/status" use:enhance class="flex gap-1">
+														<input type="hidden" name="appearance" value={p.appearance.id} />
+														<input type="hidden" name="show" value={selected} />
+														{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+															<button
+																type="submit"
+																name="status"
+																{value}
+																aria-pressed={p.appearance.status === value}
+																aria-label="{label} for {p.name}"
+																title={label}
+																class="tri tri-labelled {p.appearance.status === value
+																	? `tri-on tri-${value}`
+																	: ''}"
+															>
+																{STATUS_SHORT_LABEL[value as Status]}
+															</button>
+														{/each}
+													</form>
+												</div>
+
+												<div class="control-group">
+													<form method="POST" action="?/tier" use:enhance class="flex gap-1">
+														<input type="hidden" name="appearance" value={p.appearance.id} />
+														<input type="hidden" name="show" value={selected} />
+														<button
+															type="submit"
+															name="tier"
+															value="big"
+															aria-pressed={p.appearance.tier === 'big'}
+															aria-label="Big name for {p.name}"
+															class="tri tri-labelled {p.appearance.tier === 'big'
+																? 'tri-on tri-big'
+																: ''}">👑 Big</button
+														>
+														<button
+															type="submit"
+															name="tier"
+															value="small"
+															aria-pressed={p.appearance.tier === 'small'}
+															aria-label="Small name for {p.name}"
+															class="tri tri-labelled {p.appearance.tier === 'small'
+																? 'tri-on tri-small'
+																: ''}">🐭 Small</button
+														>
+													</form>
+												</div>
+											</div>
+
+											<div class="controls-line">
+												<!--
+													All four flags are always available. Dropping is not
+													only a post-show thing: someone booked for a show can
+													drop out a week beforehand, and hiding the button until
+													the date had passed would make that unrecordable.
+												-->
+												<div class="control-group">
+													{@render flagButton(
+														p.appearance.id,
+														'busy',
+														p.appearance.busy,
+														'Busy',
+														'tri-busy'
+													)}
+													{@render flagButton(
+														p.appearance.id,
+														'dropped',
+														p.appearance.dropped,
+														'Dropped',
+														'tri-dropped'
+													)}
+													{@render flagButton(
+														p.appearance.id,
+														'should_rebook',
+														p.appearance.should_rebook,
+														'To rebook',
+														'tri-back'
+													)}
+													{@render flagButton(
+														p.appearance.id,
+														'returning',
+														p.appearance.returning,
+														'Returning',
+														'tri-returning'
+													)}
+												</div>
+											</div>
+
+											<div class="controls-line">
+												<div class="control-group">
+													<span class="control-label">Outreach</span>
+													<form method="POST" action="?/outreach" use:enhance class="flex gap-1">
+														<input type="hidden" name="appearance" value={p.appearance.id} />
+														<input type="hidden" name="show" value={selected} />
+														{#each Object.entries(OUTREACH_LABEL) as [value, label] (value)}
+															<button
+																type="submit"
+																name="outreach_status"
+																{value}
+																aria-pressed={p.appearance.outreach_status === value}
+																aria-label="{label} for {p.name}"
+																title={label}
+																class="tri tri-labelled {p.appearance.outreach_status === value
+																	? `tri-on tri-${value}`
+																	: ''}"
+															>
+																{OUTREACH_SHORT_LABEL[value as OutreachStatus]}
+															</button>
+														{/each}
+													</form>
+												</div>
+
+												<div class="ml-auto flex shrink-0 gap-1">
+													<button
+														type="button"
+														onclick={() => toggleEdit(p.appearance.id)}
+														aria-expanded={editing === p.appearance.id}
+														class="tri tri-labelled"
+														class:tri-on={editing === p.appearance.id}>✎ Edit</button
+													>
+													<button
+														type="button"
+														onclick={() => toggleTransfer(p.appearance.id)}
+														aria-expanded={transferring === p.appearance.id}
+														class="tri tri-labelled"
+														class:tri-on={transferring === p.appearance.id}>⇄ Move</button
+													>
+												</div>
+											</div>
+										</div>
+
+										<div class="row-details">
+											{#if p.disciplines}
+												<div class="text-xs text-white/40">{p.disciplines}</div>
+											{/if}
+
+											{#if p.notes}
+												<details class="mt-2">
+													<summary
+														class="cursor-pointer text-[11px] font-extrabold tracking-[2px] text-white/45 uppercase"
+													>
+														Notes
+													</summary>
+													<div
+														class="mt-2 border-l-4 border-[var(--yellow)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
+													>
+														{p.notes}
+													</div>
+												</details>
+											{/if}
+
+											{#if p.appearance.outcome_notes}
+												<div
+													class="mt-2 border-l-4 border-[var(--red)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
+												>
+													<span
+														class="mb-1 flex flex-wrap items-baseline gap-x-2 text-[10px] font-extrabold tracking-[2px] uppercase"
+													>
+														<span class="text-[var(--red)]">Our notes</span>
+														{#if p.appearance.outcome_notes_by}
+															<span class="font-semibold tracking-normal text-white/40 normal-case">
+																by {displayUser(p.appearance.outcome_notes_by)}
+															</span>
+														{/if}
+													</span>
+													{p.appearance.outcome_notes}
+												</div>
+											{/if}
+										</div>
 									</div>
 
 									<!-- Edit drawer: every field on the person and this appearance. -->
@@ -857,32 +908,28 @@
 													</div>
 												</div>
 												<div class="flex flex-col gap-1">
-													<label for="e-reached-{p.appearance.id}" class="lbl">Reached out by</label
-													>
+													<label for="e-outreach-{p.appearance.id}" class="lbl">Outreach</label>
 													<div class="select-wrap">
 														<select
-															id="e-reached-{p.appearance.id}"
-															name="reached_out_by"
+															id="e-outreach-{p.appearance.id}"
+															name="outreach_status"
 															class="field select"
 														>
-															<option value="" selected={!p.appearance.reached_out_by}>
-																Not set
-															</option>
-															{#each users as user (user)}
-																<option
-																	value={user}
-																	selected={matchesUser(p.appearance.reached_out_by, user)}
+															{#each Object.entries(OUTREACH_LABEL) as [value, label] (value)}
+																<option {value} selected={p.appearance.outreach_status === value}
+																	>{label}</option
 																>
-																	{displayUser(user)}
-																</option>
 															{/each}
-															{#if legacyUser(p.appearance.reached_out_by)}
-																<option value={p.appearance.reached_out_by} selected>
-																	{p.appearance.reached_out_by}
-																</option>
-															{/if}
 														</select>
 													</div>
+													{#if p.appearance.reached_out_by}
+														<p class="m-0 text-[11px] text-white/35">
+															{p.appearance.outreach_status === 'confirmed'
+																? 'Confirmed by'
+																: 'Reached out by'}
+															{displayUser(p.appearance.reached_out_by)}
+														</p>
+													{/if}
 												</div>
 												<div class="flex flex-col gap-1">
 													<label for="e-addedby-{p.appearance.id}" class="lbl">Added by</label>
@@ -914,13 +961,20 @@
 											</div>
 
 											<div class="flex flex-col gap-1">
-												<label for="e-outcome-{p.appearance.id}" class="lbl">Outcome notes</label>
+												<label for="e-outcome-{p.appearance.id}" class="lbl">Our notes</label>
 												<textarea
 													id="e-outcome-{p.appearance.id}"
 													name="outcome_notes"
 													rows="2"
 													class="field">{p.appearance.outcome_notes ?? ''}</textarea
 												>
+												{#if p.appearance.outcome_notes_by}
+													<p class="m-0 text-[11px] text-white/35">
+														Written by {displayUser(p.appearance.outcome_notes_by)}
+													</p>
+												{:else if p.appearance.outcome_notes}
+													<p class="m-0 text-[11px] text-white/35">Author not recorded</p>
+												{/if}
 											</div>
 
 											<div class="flex flex-wrap gap-4">
@@ -1224,6 +1278,19 @@
 		background: #5ec8e5;
 	}
 
+	/* Outreach is a separate, quieter track from the booking status. */
+	.tri-need_to_reach_out {
+		background: rgba(255, 255, 255, 0.4);
+	}
+
+	.tri-reached_out {
+		background: #5ec8e5;
+	}
+
+	.tri-confirmed {
+		background: #7dc36e;
+	}
+
 	.tri-busy {
 		background: var(--yellow);
 	}
@@ -1352,17 +1419,97 @@
 	}
 
 	/*
-	 * A set of related controls: status, tier, flags. Boxing them rather than
-	 * only spacing them apart means the boundaries still read when the row wraps
-	 * onto a second line on a phone.
+	 * A set of related controls: status, tier, flags, outreach. Boxing them
+	 * rather than only spacing them apart means the boundaries still read when
+	 * the row wraps onto a second line on a phone.
 	 */
 	.control-group {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
+		max-width: 100%;
 		gap: 6px;
 		padding: 4px 6px;
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		background: rgba(0, 0, 0, 0.2);
+	}
+
+	/* The status/tier/outreach forms wrap inside their group on narrow phones. */
+	.control-group form {
+		flex-wrap: wrap;
+		max-width: 100%;
+	}
+
+	.control-label {
+		font-size: 9px;
+		font-weight: 800;
+		letter-spacing: 1px;
+		text-transform: uppercase;
+		color: rgba(255, 255, 255, 0.35);
+	}
+
+	/*
+	 * Mobile reads top to bottom: name, controls, notes. On desktop the controls
+	 * move to a right-hand column with a divider, using the dead space that used
+	 * to sit to the right of the notes.
+	 */
+	.row-layout {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.row-header,
+	.row-details {
+		min-width: 0;
+	}
+
+	.row-controls {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		border-top: 1px solid rgba(255, 255, 255, 0.08);
+		padding-top: 10px;
+	}
+
+	.controls-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+
+	@media (min-width: 1024px) {
+		.row-layout {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(360px, 420px);
+			grid-template-areas:
+				'header controls'
+				'details controls';
+			align-items: start;
+			gap: 8px 20px;
+		}
+
+		.row-header {
+			grid-area: header;
+		}
+
+		.row-controls {
+			grid-area: controls;
+			align-self: stretch;
+			border-top: 0;
+			border-left: 1px solid rgba(255, 255, 255, 0.1);
+			padding-top: 0;
+			padding-left: 16px;
+		}
+
+		.row-details {
+			grid-area: details;
+		}
+
+		.controls-line {
+			justify-content: flex-end;
+		}
 	}
 
 	.field {
@@ -1443,8 +1590,15 @@
 
 		.tri-labelled {
 			height: 44px;
-			padding: 0 10px;
-			font-size: 11px;
+			min-width: 42px;
+			padding: 0 4px;
+			font-size: 10px;
+			letter-spacing: 0.5px;
+		}
+
+		.control-group {
+			gap: 4px;
+			padding: 4px;
 		}
 
 		.page-num {

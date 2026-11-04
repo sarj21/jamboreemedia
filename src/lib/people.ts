@@ -10,7 +10,7 @@
  * Where someone stands on one show: the funnel, exactly one value.
  *
  * `not_considering` is a decided no, deliberately distinct from `applied`,
- * which means nobody has looked yet.
+ * which means nobody has looked yet. It is labelled "No" in the admin.
  */
 export const STATUSES = ['applied', 'considering', 'booked', 'not_considering'] as const;
 export type Status = (typeof STATUSES)[number];
@@ -19,21 +19,20 @@ export const STATUS_LABEL: Record<Status, string> = {
 	applied: 'Applied',
 	considering: 'Considering',
 	booked: 'Booked',
-	not_considering: 'Not considering'
+	not_considering: 'No'
 };
 
 /**
  * Short labels for the four status buttons on a row.
  *
- * The full labels ("Not considering") do not fit four-across on a phone: the
- * group measured 415px, wider than any phone viewport. These keep the buttons
- * legible while the aria-label and title still carry the full meaning.
+ * They keep the buttons legible four-across on a phone while the aria-label
+ * and title still carry the full meaning.
  */
 export const STATUS_SHORT_LABEL: Record<Status, string> = {
 	applied: 'New',
 	considering: 'Maybe',
 	booked: 'Booked',
-	not_considering: 'Passed'
+	not_considering: 'No'
 };
 
 /** Ordered least to most committed, which is also how we sort. */
@@ -43,6 +42,31 @@ export const STATUS_RANK: Record<Status, number> = {
 	considering: 1,
 	booked: 2
 };
+
+/**
+ * Outreach progress for one appearance, separate from the booking status.
+ *
+ * `need_to_reach_out` is the default. Moving to `reached_out` or `confirmed`
+ * records the signed-in admin in `reached_out_by`, so the row says who did it.
+ */
+export const OUTREACH_STATUSES = ['need_to_reach_out', 'reached_out', 'confirmed'] as const;
+export type OutreachStatus = (typeof OUTREACH_STATUSES)[number];
+
+export const OUTREACH_LABEL: Record<OutreachStatus, string> = {
+	need_to_reach_out: 'Need to reach out',
+	reached_out: 'Reached out',
+	confirmed: 'Confirmed'
+};
+
+export const OUTREACH_SHORT_LABEL: Record<OutreachStatus, string> = {
+	need_to_reach_out: 'Need',
+	reached_out: 'Reached',
+	confirmed: 'Confirmed'
+};
+
+export function isOutreachStatus(value: unknown): value is OutreachStatus {
+	return typeof value === 'string' && (OUTREACH_STATUSES as readonly string[]).includes(value);
+}
 
 export const TIERS = ['big', 'small'] as const;
 export type Tier = (typeof TIERS)[number];
@@ -84,8 +108,13 @@ export type Appearance = {
 	should_rebook: boolean;
 	/** They have been on the show before and were rebooked. */
 	returning: boolean;
+	/** Who last marked them reached out or confirmed. */
 	reached_out_by: string | null;
+	/** need_to_reach_out | reached_out | confirmed. */
+	outreach_status: OutreachStatus;
 	outcome_notes: string | null;
+	/** Which admin last wrote the internal note. */
+	outcome_notes_by: string | null;
 	from_application: boolean;
 	created_at: string;
 	updated_at: string;
@@ -128,6 +157,17 @@ export function toStatus(value: FormDataEntryValue | null, fallback: Status = 'a
 
 export function toTier(value: FormDataEntryValue | null): Tier | null {
 	return isTier(value) ? value : null;
+}
+
+/**
+ * Parse an OutreachStatus from form input. The fallback is the current value
+ * for edits, so an old or partial form cannot reset the outreach state.
+ */
+export function toOutreachStatus(
+	value: FormDataEntryValue | null,
+	fallback: OutreachStatus = 'need_to_reach_out'
+): OutreachStatus {
+	return isOutreachStatus(value) ? value : fallback;
 }
 
 /** Strip a leading @ and surrounding space, matching how we store handles. */
