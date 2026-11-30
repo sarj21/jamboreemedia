@@ -14,7 +14,7 @@ import { showKey } from '$lib/show';
  * the visit counts would record only first-time visitors. Temporary redirects
  * keep the count honest.
  *
- * Static routes (/apply, /booked, /admin, ...) take priority over this dynamic
+ * Static routes (/apply, /cast, /admin, ...) take priority over this dynamic
  * one, so it only ever sees short slugs.
  */
 export const GET: RequestHandler = async ({ params }) => {

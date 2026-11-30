@@ -62,6 +62,6 @@ export const actions: Actions = {
 			return { form, success: false, submitError: insertError.message };
 		}
 
-		redirect(303, `/booked/${event.params.date}/success`);
+		redirect(303, `/cast/${event.params.date}/success`);
 	}
 };

@@ -57,6 +57,30 @@ export const generalApplicationSchema = z.object({
 
 export type GeneralApplicationSchema = z.infer<typeof generalApplicationSchema>;
 
+/**
+ * The anonymous feedback form at /cast/<slug>/feedback.
+ *
+ * Deliberately has no name or handle field: nothing that could identify the
+ * writer is asked for, and only `message` is stored. The password is part of
+ * the shape so it round-trips through validation, but it is compared against
+ * the configured one on the server and never written anywhere. See
+ * $lib/feedback.server for the check itself.
+ *
+ * The password is only required non-empty here. The real comparison cannot run
+ * in the browser without publishing the password, so a wrong one is caught by
+ * the action rather than by the validator.
+ */
+export const feedbackSchema = z.object({
+	message: z
+		.string()
+		.trim()
+		.min(1, 'Feedback is required')
+		.max(5000, 'Keep it under 5000 characters'),
+	password: z.string().min(1, 'Password is required')
+});
+
+export type FeedbackSchema = z.infer<typeof feedbackSchema>;
+
 /** Trimmed value, or null when the field was left blank. */
 export function optionalField(value: string | undefined): string | null {
 	const trimmed = (value ?? '').trim();

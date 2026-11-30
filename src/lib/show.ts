@@ -211,7 +211,7 @@ const MONTHS_LONG = [
  * URL slug for a show date, e.g. "2026-11-21" -> "nov21".
  *
  * Matches the short share links, so the same month-and-day slug works both as
- * /nov21 and /booked/nov21.
+ * /nov21 and /cast/nov21.
  */
 export function showSlug(date: string): string {
 	const d = parseISODate(date);

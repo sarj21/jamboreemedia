@@ -10,7 +10,7 @@ import { showSlug } from '$lib/show';
 /**
  * Short slug for a show date: "2026-12-02" -> "dec2".
  *
- * This is the same slug used by /booked and /apply, so a show has one URL
+ * This is the same slug used by /cast and /apply, so a show has one URL
  * suffix everywhere. Note it is only unique per month-and-day: two shows on
  * 2 December in different years both produce "dec2". See findShowByShortSlug
  * in the server module for how that is resolved.

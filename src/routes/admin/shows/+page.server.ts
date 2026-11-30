@@ -4,6 +4,7 @@ import { archiveShow, listAllShowRows, restoreShow, saveShow } from '$lib/shows-
 import { getSupabase } from '$lib/supabase';
 import { sessionCookie } from '$lib/admin';
 import { loadHitCounts } from '$lib/short-link.server';
+import { rowToShow } from '$lib/show';
 
 const SHOW_TIME = /^([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)$/i;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -84,6 +85,9 @@ export const load: PageServerLoad = async ({ url }) => {
 
 	return {
 		shows: rows,
+		// The same date picker the cast list has, so the bar reads the same on
+		// every admin page and always offers a way back to the list.
+		showList: rows.map(rowToShow),
 		counts,
 		// Visit counts for the short share links, e.g. /dec2.
 		hits: await loadHitCounts(),

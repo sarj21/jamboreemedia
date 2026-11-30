@@ -1,9 +1,10 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
-	import type { ShowRow } from '$lib/show';
+	import type { Show, ShowRow } from '$lib/show';
 	import { formatShowDate } from '$lib/show';
 	import { shortLinkFor } from '$lib/short-link';
 	import { enhance } from '$app/forms';
+	import AdminTabs from '$lib/AdminTabs.svelte';
 
 	type Result = {
 		actionError?: string;
@@ -15,6 +16,7 @@
 	let { data, form }: PageProps = $props();
 
 	const shows = $derived(data.shows as ShowRow[]);
+	const showList = $derived(data.showList as Show[]);
 	const counts = $derived(data.counts as Record<string, { appearances: number; bookings: number }>);
 	const hits = $derived(data.hits as Record<string, number>);
 	const origin = $derived(data.origin as string);
@@ -74,20 +76,15 @@
 				</p>
 			</div>
 
-			<nav class="flex flex-wrap gap-2">
-				<a href="/admin" class="page-btn">People</a>
-				<a href="/admin/people" class="page-btn">All people</a>
-				<a href="/admin/shows" class="page-btn page-btn-active">Shows</a>
-				<form method="POST" action="?/logout">
-					<button
-						type="submit"
-						class="page-btn hover:!border-[var(--red)] hover:!text-[var(--red)]"
-					>
-						Sign out{#if data.username}&nbsp;<span class="opacity-60">{data.username}</span>{/if}
-					</button>
-				</form>
-			</nav>
+			<!-- The one button left in the bar: everything else is a tab or an icon. -->
+			<form method="POST" action="?/logout">
+				<button type="submit" class="page-btn hover:!border-[var(--red)] hover:!text-[var(--red)]">
+					Sign out{#if data.username}&nbsp;<span class="opacity-60">{data.username}</span>{/if}
+				</button>
+			</form>
 		</div>
+
+		<AdminTabs shows={showList} selected={null} active="shows" />
 	</header>
 
 	<section class="mx-auto mt-8 flex w-full max-w-[900px] flex-col gap-6">
@@ -424,11 +421,6 @@
 	}
 
 	.page-btn:hover {
-		border-color: var(--yellow);
-		color: var(--yellow);
-	}
-
-	.page-btn-active {
 		border-color: var(--yellow);
 		color: var(--yellow);
 	}

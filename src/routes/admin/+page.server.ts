@@ -14,14 +14,22 @@ import {
 	toTier,
 	type Appearance,
 	type Person,
+	type PersonHistory,
 	type PersonWithAppearance,
 	type Status
 } from '$lib/people';
+import { findOrCreatePerson, updatePerson } from '$lib/people.server';
 
 const PAGE_SIZE = 25;
 
-/** Admin tabs are named after what they read: bookings | people. */
-type Tab = 'bookings' | 'people';
+/**
+ * The pseudo-show that means "every show": the default view, and the tab that
+ * replaces the old /admin/people index.
+ */
+const ALL = 'all';
+
+/** Admin tabs are named after what they read: cast | claims. */
+type Tab = 'people' | 'bookings';
 
 function isTab(value: string | null): value is Tab {
 	return value === 'bookings' || value === 'people';
@@ -49,6 +57,10 @@ const APPEARANCE_COLUMNS =
 const empty = {
 	bookings: [] as Booking[],
 	people: [] as PersonWithAppearance[],
+	/** The cast list, only populated when a show is not selected. */
+	cast: [] as PersonHistory[],
+	/** Search box value for the cast list. */
+	q: '',
 	loadError: null as string | null,
 	tableMissing: false,
 	page: 1,
@@ -65,6 +77,11 @@ const empty = {
  *
  * Form actions post to `?/action`, which drops the query string, so the slug is
  * carried in a hidden field. The query string is only a fallback.
+ *
+ * A missing choice now means `all` rather than the first show: the cast list is
+ * the default view, so an empty URL lands there instead of on an arbitrary
+ * date. `show` is undefined for `all`, and callers decide whether that is valid
+ * for what they are about to do.
  */
 async function resolveShow(
 	url: URL,
@@ -74,10 +91,8 @@ async function resolveShow(
 	const allShows = preloaded ?? (await listAllShows());
 	const posted = form?.get('show');
 	const slug =
-		typeof posted === 'string' && posted
-			? posted
-			: (url.searchParams.get('show') ?? showSlug(allShows[0].date));
-	return { slug, show: findShowBySlug(allShows, slug) };
+		typeof posted === 'string' && posted ? posted : (url.searchParams.get('show') ?? ALL);
+	return { slug, show: slug === ALL ? undefined : findShowBySlug(allShows, slug) };
 }
 
 function clampPage(raw: string | null): number {
@@ -140,6 +155,14 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 
 	const tabParam = url.searchParams.get('tab');
 	const tab: Tab = isTab(tabParam) ? tabParam : 'people';
+
+	/*
+	 * The cast list. Claims only mean anything against one show, so `all`
+	 * always lands here regardless of the tab in the URL.
+	 */
+	if (slug === ALL) {
+		return { ...(await loadCast(url, allShows)), tab: 'people', selected: ALL };
+	}
 
 	// An unknown slug matches nothing rather than erroring.
 	const showDate = show ? showKey(show) : '1970-01-01';
@@ -281,6 +304,116 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 		people: rows.map(flatten).filter((p): p is PersonWithAppearance => p !== null),
 		total,
 		page
+	};
+}
+
+/** Look up city/venue per ISO date so the cast list can label history. */
+function showMetaByDate(
+	allShows: Show[]
+): Map<string, { slug: string; city: string; venue: string }> {
+	return new Map(
+		allShows.map((s) => [
+			showKey(s),
+			{ slug: showSlug(showKey(s)), city: s.city, venue: s.venue || 'TBC' }
+		])
+	);
+}
+
+/**
+ * Reduce a search box value to something safe to splice into a raw PostgREST
+ * filter. Anything that is filter syntax is dropped, so a value like
+ * `', name.ilike.*` can only ever search for those literal characters rather
+ * than altering the filter.
+ *
+ * Apostrophes are excluded even though names may contain them: they terminate
+ * the value inside PostgREST's filter grammar and return a 500. Searching for
+ * "O'Brien" therefore matches nothing, which is acceptable next to the filter
+ * erroring out.
+ *
+ * Returns null when nothing usable is left, so an input of pure punctuation
+ * lists everyone rather than building a filter out of nothing.
+ */
+function searchTerm(raw: string): string | null {
+	const cleaned = raw
+		.replace(/[^a-z0-9 _@.-]/gi, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return cleaned === '' ? null : cleaned;
+}
+
+/**
+ * The cast list: one card per person, newest-free name order, with every show
+ * they have been on attached.
+ *
+ * This is the old /admin/people index, now reachable as `?show=all` so the
+ * whole admin is one page with a date picker rather than a page you have to
+ * navigate to. Search and pagination ride along in the query string.
+ */
+async function loadCast(url: URL, allShows: Show[]): Promise<AdminPageData> {
+	const meta = showMetaByDate(allShows);
+
+	const q = (url.searchParams.get('q') ?? '').trim();
+	const requestedPage = clampPage(url.searchParams.get('page'));
+
+	// People are the unit here, so a person with no appearance still lists:
+	// someone added by hand from this screen is not on any show yet.
+	let query = getSupabase()
+		.from('people')
+		.select(`${PERSON_COLUMNS}, appearances(${APPEARANCE_COLUMNS})`, { count: 'exact' })
+		.order('name', { ascending: true })
+		.range((requestedPage - 1) * PAGE_SIZE, requestedPage * PAGE_SIZE - 1);
+
+	const term = searchTerm(q);
+	if (term) {
+		// PostgREST needs the conditions comma-separated but unparenthesised:
+		// supabase-js wraps the filter in its own parentheses, so adding a
+		// second pair produces `or=((...))`, which PostgREST rejects.
+		query = query.or(`name.ilike.*${term}*,instagram.ilike.*${term}*`);
+	}
+
+	const { data, error, count } = await query;
+
+	if (error) {
+		if (!isMissingColumn(error)) console.error('people index query failed:', error);
+		return {
+			...empty,
+			tab: 'people',
+			selected: ALL,
+			q,
+			page: 1,
+			loadError: isMissingColumn(error) ? null : error.message,
+			tableMissing: isMissingColumn(error)
+		};
+	}
+
+	type Row = Person & { appearances: Appearance[] | null };
+
+	const cast = ((data ?? []) as unknown as Row[]).map((p) => ({
+		...p,
+		instagram: normalizeHandle(p.instagram),
+		// Embedded `order()` inside a nested select is rejected by this
+		// PostgREST version, so appearances come back unordered and are sorted
+		// here, most recent show first.
+		appearances: (p.appearances ?? [])
+			.map((a) => ({
+				...a,
+				city: meta.get(a.show_date)?.city ?? null,
+				venue: meta.get(a.show_date)?.venue ?? null
+			}))
+			.sort((a, b) => b.show_date.localeCompare(a.show_date))
+	}));
+
+	const total = count ?? 0;
+
+	return {
+		...empty,
+		tab: 'people',
+		selected: ALL,
+		cast,
+		q,
+		page: requestedPage,
+		total,
+		pageSize: PAGE_SIZE
 	};
 }
 
@@ -460,23 +593,18 @@ export const actions: Actions = {
 			}
 		}
 
-		const { error: personError } = await getSupabase()
-			.from('people')
-			.update({
-				name,
-				instagram: normalizeHandle(form.get('instagram')),
-				pronouns: trimmed(form.get('pronouns')),
-				disciplines: trimmed(form.get('disciplines')),
-				notes: trimmed(form.get('notes')),
-				added_manually: form.get('added_manually') === 'true',
-				added_by: trimmed(form.get('added_by')),
-				updated_at: new Date().toISOString()
-			})
-			.eq('id', personId);
+		const { error: personError } = await updatePerson(personId, {
+			name,
+			instagram: normalizeHandle(form.get('instagram')),
+			pronouns: trimmed(form.get('pronouns')),
+			disciplines: trimmed(form.get('disciplines')),
+			notes: trimmed(form.get('notes')),
+			addedManually: form.get('added_manually') === 'true',
+			addedBy: trimmed(form.get('added_by'))
+		});
 
 		if (personError) {
-			console.error('people update failed:', personError);
-			return fail(500, { actionError: personError.message });
+			return fail(500, { actionError: personError });
 		}
 
 		if (appearancePatch) {
@@ -569,60 +697,49 @@ export const actions: Actions = {
 		return { actionOk: true, movedTo: targetSlug, mode };
 	},
 
-	/** Add someone by hand, optionally already on this show. */
+	/**
+	 * Add someone by hand.
+	 *
+	 * From the cast list there is no show attached; from a show's own list the
+	 * checkbox decides whether they also go straight onto that show.
+	 */
 	add: async ({ request, url, cookies }) => {
 		const form = await request.formData();
-		const { show } = await resolveShow(url, form);
-		if (!show) error(404, 'Show not found');
+		const { slug, show } = await resolveShow(url, form);
+
+		const onThisShow = form.get('on_this_show') === 'true';
+		// `all` is the cast list, where adding a person deliberately attaches
+		// them to no show. Anything else must resolve to a real show.
+		if (!show && slug !== ALL) error(404, 'Show not found');
+		if (onThisShow && !show) error(404, 'Show not found');
 
 		const name = String(form.get('name') ?? '').trim();
 		if (!name) return fail(400, { addError: 'Name is required', field: 'name' });
 
-		const instagram = normalizeHandle(form.get('instagram'));
 		const trimmed = (v: FormDataEntryValue | null) => {
 			const s = String(v ?? '').trim();
 			return s === '' ? null : s;
 		};
 
-		// Reuse the person if this handle already exists, so adding someone twice
-		// enriches the existing record instead of creating a second one.
-		let personId: number;
-		if (instagram) {
-			const { data: existing } = await getSupabase()
-				.from('people')
-				.select('id')
-				.eq('instagram', instagram)
-				.maybeSingle();
+		const {
+			personId,
+			created,
+			error: personError
+		} = await findOrCreatePerson({
+			name,
+			instagram: normalizeHandle(form.get('instagram')),
+			pronouns: trimmed(form.get('pronouns')),
+			disciplines: trimmed(form.get('disciplines')),
+			notes: trimmed(form.get('notes')),
+			addedBy: trimmed(form.get('added_by')),
+			addedManually: true
+		});
 
-			if (existing) {
-				personId = existing.id as number;
-			}
+		if (personError || !personId) {
+			return fail(500, { actionError: personError ?? 'Could not add that person' });
 		}
 
-		if (!personId!) {
-			const { data: created, error: insertError } = await getSupabase()
-				.from('people')
-				.insert({
-					name,
-					instagram,
-					pronouns: trimmed(form.get('pronouns')),
-					disciplines: trimmed(form.get('disciplines')),
-					notes: trimmed(form.get('notes')),
-					added_manually: true,
-					added_by: trimmed(form.get('added_by'))
-				})
-				.select('id')
-				.single();
-
-			if (insertError) {
-				console.error('people insert failed:', insertError);
-				return fail(500, { actionError: insertError.message });
-			}
-			personId = created.id as number;
-		}
-
-		const onThisShow = form.get('on_this_show') === 'true';
-		if (onThisShow) {
+		if (onThisShow && show) {
 			const username = currentUsername(cookies);
 			if (!username) return fail(401, { actionError: 'Sign in again to add someone' });
 
@@ -650,6 +767,47 @@ export const actions: Actions = {
 			}
 		}
 
-		return { added: true };
+		return { added: true, alreadyExisted: !created };
+	},
+
+	/**
+	 * Edit a person from the cast list, where there is no show in play.
+	 *
+	 * Separate from `edit` above because that one also patches an appearance
+	 * and refuses to run without an appearance id, which a card on `?show=all`
+	 * does not have. The person half is the same write either way.
+	 */
+	editPerson: async ({ request, cookies }) => {
+		const form = await request.formData();
+
+		const username = currentUsername(cookies);
+		if (!username) return fail(401, { editError: 'Sign in again to edit' });
+
+		const personId = Number(form.get('person'));
+		if (!Number.isInteger(personId) || personId <= 0) {
+			return fail(400, { editError: 'Invalid person id' });
+		}
+
+		const name = String(form.get('name') ?? '').trim();
+		if (!name) return fail(400, { editError: 'Name is required', field: 'name' });
+
+		const trimmed = (v: FormDataEntryValue | null) => {
+			const s = String(v ?? '').trim();
+			return s === '' ? null : s;
+		};
+
+		const { error: personError } = await updatePerson(personId, {
+			name,
+			instagram: normalizeHandle(form.get('instagram')),
+			pronouns: trimmed(form.get('pronouns')),
+			disciplines: trimmed(form.get('disciplines')),
+			notes: trimmed(form.get('notes')),
+			addedManually: form.get('added_manually') === 'true',
+			addedBy: trimmed(form.get('added_by'))
+		});
+
+		if (personError) return fail(500, { editError: personError });
+
+		return { edited: true };
 	}
 };

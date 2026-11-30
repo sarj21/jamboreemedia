@@ -1,17 +1,19 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
 	import type { Booking } from '$lib/rows';
-	import type { OutreachStatus, PersonWithAppearance, Status } from '$lib/people';
+	import type { PersonHistory, OutreachStatus, PersonWithAppearance, Status } from '$lib/people';
 	import {
 		OUTREACH_LABEL,
 		OUTREACH_SHORT_LABEL,
 		STATUS_LABEL,
 		STATUS_SHORT_LABEL,
 		TIER_LABEL,
-		instagramUrl
+		instagramUrl,
+		isPastShow
 	} from '$lib/people';
-	import { showSlug, isLive } from '$lib/show';
+	import { showSlug } from '$lib/show';
 	import type { Show } from '$lib/show';
+	import AdminTabs from '$lib/AdminTabs.svelte';
 
 	import { enhance } from '$app/forms';
 	import { flip } from 'svelte/animate';
@@ -24,6 +26,8 @@
 		editError?: string;
 		field?: string;
 		added?: boolean;
+		alreadyExisted?: boolean;
+		edited?: boolean;
 		name?: string;
 		instagram?: string;
 	};
@@ -33,6 +37,8 @@
 	let adding = $state(false);
 	let editing = $state<number | null>(null);
 	let transferring = $state<number | null>(null);
+	/** Which cast card on `?show=all` has its edit form open. */
+	let editingCast = $state<number | null>(null);
 
 	const addErrors = $derived((form as AddResult | null)?.addError ?? null);
 	const actionError = $derived((form as AddResult | null)?.actionError ?? null);
@@ -40,6 +46,11 @@
 
 	const bookings = $derived(data.bookings as Booking[]);
 	const people = $derived(data.people as PersonWithAppearance[]);
+	/** The cast list, populated only when no show is selected. */
+	const cast = $derived(data.cast as PersonHistory[]);
+	const q = $derived((data.q as string) ?? '');
+	/** The last add/edit attempt, typed: the action union arrives as `{}`. */
+	const actionResult = $derived(form as AddResult | null);
 	const loadError = $derived(data.loadError as string | null);
 	const tableMissing = $derived(data.tableMissing as boolean);
 	const selected = $derived(data.selected as string);
@@ -67,15 +78,8 @@
 
 	const selectedShow = $derived(showList.find((s) => showSlug(s.showDate ?? s.date) === selected));
 
-	const showMeta = $derived(
-		showList.map((s) => ({
-			slug: showSlug(s.showDate ?? s.date),
-			label: s.city,
-			date: s.date,
-			color: s.cityColor,
-			live: isLive(s)
-		}))
-	);
+	/** Page title: the cast list, or the two per-show views. */
+	const heading = $derived(selected === 'all' ? 'Cast' : tab === 'people' ? 'Booking' : 'Claims');
 
 	const pageNumbers = $derived.by(() => {
 		if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i + 1);
@@ -134,6 +138,13 @@
 		return `/admin?show=${selected}&tab=people&scope=${nextScope}&page=1`;
 	}
 
+	/** Link for one of the two views, carrying the selected show with it. */
+	function viewUrl(nextTab: 'people' | 'bookings'): string {
+		return nextTab === 'people'
+			? `/admin?show=${selected}&tab=people&scope=${scope}`
+			: `/admin?show=${selected}&tab=bookings`;
+	}
+
 	/** Close any open drawer before another opens, so they never stack. */
 	function toggleEdit(id: number) {
 		editing = editing === id ? null : id;
@@ -156,10 +167,13 @@
 				<h1
 					class="brand-title m-0 text-[clamp(32px,7vw,72px)] leading-[0.85] font-normal tracking-[-0.045em] uppercase text-shadow-[4px_4px_0_rgba(0,0,0,0.2)]"
 				>
-					{tab === 'people' ? 'Booking' : 'Bookings'}
+					{heading}
 				</h1>
 				<p class="mt-2 mb-0 text-sm text-white/70">
-					{#if tab === 'people'}
+					{#if selected === 'all'}
+						{total}
+						{total === 1 ? 'person' : 'people'} on the cast
+					{:else if tab === 'people'}
 						{total}
 						{total === 1 ? 'person' : 'people'} in this list &middot; {counts.booked}
 						{counts.booked === 1 ? 'booked' : 'booked'} overall
@@ -171,57 +185,38 @@
 				</p>
 			</div>
 
-			<div class="flex flex-wrap gap-2">
-				<a href="/admin" class="page-btn">Per show</a>
-				<a href="/admin/people" class="page-btn">All people</a>
-				<a href="/admin/shows" class="page-btn">Shows</a>
-				<form method="POST" action="?/logout">
-					<button
-						type="submit"
-						class="page-btn hover:!border-[var(--red)] hover:!text-[var(--red)]"
-					>
-						Sign out{#if data.username}&nbsp;<span class="opacity-60">{data.username}</span>{/if}
-					</button>
-				</form>
-			</div>
+			<!-- The one button left in the bar: everything else is a tab or an icon. -->
+			<form method="POST" action="?/logout">
+				<button type="submit" class="page-btn hover:!border-[var(--red)] hover:!text-[var(--red)]">
+					Sign out{#if data.username}&nbsp;<span class="opacity-60">{data.username}</span>{/if}
+				</button>
+			</form>
 		</div>
 
-		<nav class="flex flex-wrap gap-2" aria-label="Filter by show">
-			{#each showMeta as show (show.slug)}
-				<a
-					href="/admin?show={show.slug}&tab={tab}&scope={scope}"
-					aria-current={selected === show.slug ? 'true' : undefined}
-					style={`--city-color: ${show.color}`}
-					class="show-tab {selected === show.slug ? 'show-tab-active' : ''}"
-				>
-					<span class="show-tab-dot" aria-hidden="true"></span>
-					<span class="show-tab-date">{show.date}</span>
-					<span class="show-tab-city">{show.label}</span>
-					{#if !show.live}
-						<span class="show-tab-flag">Not live</span>
-					{/if}
-				</a>
-			{/each}
-		</nav>
+		<!-- Date picker: one tab per show, All, then the icon links. -->
+		<AdminTabs shows={showList} {selected} />
 
 		<nav class="flex flex-wrap gap-2" aria-label="View">
 			<a
-				href="/admin?show={selected}&tab=people&scope={scope}"
+				href={viewUrl('people')}
 				aria-current={tab === 'people' ? 'true' : undefined}
 				class="view-tab {tab === 'people' ? 'view-tab-active' : ''}"
 			>
-				People
+				Cast
 			</a>
-			<a
-				href="/admin?show={selected}&tab=bookings"
-				aria-current={tab === 'bookings' ? 'true' : undefined}
-				class="view-tab {tab === 'bookings' ? 'view-tab-active' : ''}"
-			>
-				Bookings
-			</a>
+			{#if selected !== 'all'}
+				<!-- Claims are per show, so the tab only exists once one is picked. -->
+				<a
+					href={viewUrl('bookings')}
+					aria-current={tab === 'bookings' ? 'true' : undefined}
+					class="view-tab {tab === 'bookings' ? 'view-tab-active' : ''}"
+				>
+					Claims
+				</a>
+			{/if}
 		</nav>
 
-		{#if tab === 'people'}
+		{#if tab === 'people' && selected !== 'all'}
 			<nav class="flex flex-wrap gap-2" aria-label="Filter by status">
 				{#each [['applied', 'Applied'], ['considering', 'Considering'], ['booked', 'Booked'], ['not_considering', 'No'], ['all', 'All']] as const as [key, label] (key)}
 					<a
@@ -334,6 +329,20 @@
 					</p>
 				{/if}
 
+				{#if actionResult?.added}
+					<p class="m-0 border-l-4 border-[#7dc36e] bg-white/5 px-4 py-3 text-sm text-white/70">
+						{actionResult.alreadyExisted
+							? 'They were already on the cast, so their record was left as it was.'
+							: 'Added to the cast.'}
+					</p>
+				{/if}
+
+				{#if actionResult?.edited}
+					<p class="m-0 border-l-4 border-[#7dc36e] bg-white/5 px-4 py-3 text-sm text-white/70">
+						Saved.
+					</p>
+				{/if}
+
 				<!-- Add someone by hand -->
 				<div class="border-2 border-dashed border-white/20 p-4">
 					{#if adding}
@@ -389,7 +398,9 @@
 										class="field"
 									/>
 									<p class="m-0 text-[11px] text-white/35">
-										If they already exist this adds them to the show instead.
+										{selectedShow
+											? 'If they already exist this adds them to the show instead.'
+											: 'If they already exist we reuse their record.'}
 									</p>
 								</div>
 
@@ -455,12 +466,12 @@
 								<textarea id="add-notes" name="notes" rows="2" class="field"></textarea>
 							</div>
 
-							<label class="flex items-center gap-2 text-sm text-white/80">
-								<input type="checkbox" name="on_this_show" value="true" checked class="h-4 w-4" />
-								Put them on {selectedShow?.city ?? 'this show'}
-							</label>
-
 							{#if selectedShow}
+								<label class="flex items-center gap-2 text-sm text-white/80">
+									<input type="checkbox" name="on_this_show" value="true" checked class="h-4 w-4" />
+									Put them on {selectedShow.city}
+								</label>
+
 								<div class="grid gap-3 sm:grid-cols-2">
 									<div class="flex flex-col gap-1">
 										<label
@@ -543,8 +554,264 @@
 					{/if}
 				</div>
 
-				{#key `${selected}-${scope}-${page}`}
-					{#if people.length === 0}
+				{#key `${selected}-${scope}-${page}-${q}`}
+					{#if selected === 'all'}
+						<!-- The cast list: search, then one card per person. -->
+						<form method="GET" action="/admin" class="flex flex-wrap gap-2">
+							<input type="hidden" name="show" value="all" />
+							<input
+								type="search"
+								name="q"
+								value={q}
+								placeholder="Search name or Instagram"
+								aria-label="Search the cast"
+								class="min-w-0 flex-1 border-2 border-white/20 bg-black/30 px-3 py-2 text-base text-white placeholder-white/40 outline-none focus:border-[var(--yellow)]"
+							/>
+							<button
+								type="submit"
+								class="bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold tracking-[2px] text-black uppercase transition-opacity hover:opacity-85"
+							>
+								Search
+							</button>
+							{#if q}
+								<a href="/admin?show=all" class="page-btn">Clear</a>
+							{/if}
+						</form>
+
+						{#if cast.length === 0}
+							<p
+								class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70"
+							>
+								{q ? `Nobody matches "${q}".` : 'Nobody on the cast yet.'}
+							</p>
+						{:else}
+							<ul class="m-0 flex list-none flex-col gap-3 p-0">
+								{#each cast as person (person.id)}
+									<li class="border-2 border-white/10 bg-white/5 px-3 py-3">
+										<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+											<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+												<span class="text-lg font-extrabold tracking-[-0.02em] uppercase">
+													{person.name}
+												</span>
+												{#if person.pronouns}
+													<span class="text-xs text-white/50">({person.pronouns})</span>
+												{/if}
+												{#if person.added_manually}
+													<span class="state-tag tag-manual"
+														>Added by {person.added_by ?? 'us'}</span
+													>
+												{/if}
+											</div>
+
+											<button
+												type="button"
+												onclick={() => (editingCast = editingCast === person.id ? null : person.id)}
+												aria-expanded={editingCast === person.id}
+												class="page-btn"
+											>
+												✎ Edit
+											</button>
+										</div>
+
+										{#if person.instagram}
+											<a
+												href={instagramUrl(person.instagram)}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="mt-1 inline-block text-sm text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
+											>
+												@{person.instagram}
+											</a>
+										{/if}
+
+										{#if person.disciplines}
+											<div class="mt-0.5 text-xs text-white/40">{person.disciplines}</div>
+										{/if}
+
+										{#if person.appearances.length > 0}
+											<div class="mt-2 flex flex-wrap gap-1.5">
+												{#each person.appearances as a (a.id)}
+													<span
+														class="show-chip status-{a.status}"
+														class:chip-past={isPastShow(a.show_date)}
+														title="{a.show_date}
+														{a.city ?? ''} {a.venue ?? ''}"
+													>
+														<span class="chip-date">{a.show_date}</span>
+														{#if a.city}<span class="chip-city">{a.city}</span>{/if}
+														<span class="chip-status">{STATUS_LABEL[a.status]}</span>
+														{#if a.tier}<span class="chip-tier">{a.tier}</span>{/if}
+														{#if a.busy}<span class="chip-flag chip-busy">Busy</span>{/if}
+														{#if a.dropped}<span class="chip-flag chip-dropped">Dropped</span>{/if}
+														{#if a.should_rebook}<span class="chip-flag chip-back">To rebook</span
+															>{/if}
+														{#if a.returning}<span class="chip-flag chip-returning">Returning</span
+															>{/if}
+														{#if a.outreach_status === 'reached_out' || a.outreach_status === 'confirmed'}
+															<span class="chip-flag chip-outreach-{a.outreach_status}">
+																{OUTREACH_LABEL[a.outreach_status]}
+															</span>
+														{/if}
+													</span>
+												{/each}
+											</div>
+										{:else}
+											<div class="mt-2 text-xs text-white/35">Not on any show yet.</div>
+										{/if}
+
+										{#if person.notes}
+											<details class="mt-2">
+												<summary
+													class="cursor-pointer text-[11px] font-extrabold tracking-[2px] text-white/45 uppercase"
+												>
+													Notes
+												</summary>
+												<div
+													class="mt-2 border-l-4 border-[var(--yellow)] bg-black/20 p-3 text-sm leading-relaxed whitespace-pre-wrap"
+												>
+													{person.notes}
+												</div>
+											</details>
+										{/if}
+
+										<!-- Person only: per-show state is edited on that show's own list. -->
+										{#if editingCast === person.id}
+											<form
+												method="POST"
+												action="?/editPerson"
+												use:enhance={() => {
+													return async ({ result, update }) => {
+														await update({ reset: false });
+														if (result.type === 'success') editingCast = null;
+													};
+												}}
+												class="mt-3 flex flex-col gap-3 border-t-2 border-white/10 pt-3"
+											>
+												<h3
+													class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
+												>
+													Edit {person.name}
+												</h3>
+
+												{#if editError}
+													<p
+														class="m-0 border-2 border-[var(--red)] bg-[var(--red)]/20 px-3 py-2 text-sm font-semibold"
+													>
+														{editError}
+													</p>
+												{/if}
+
+												<div class="grid gap-3 sm:grid-cols-2">
+													<div class="flex flex-col gap-1">
+														<label for="c-name-{person.id}" class="lbl">Name</label>
+														<input
+															type="text"
+															id="c-name-{person.id}"
+															name="name"
+															value={person.name}
+															class="field"
+														/>
+													</div>
+													<div class="flex flex-col gap-1">
+														<label for="c-ig-{person.id}" class="lbl">Instagram</label>
+														<input
+															type="text"
+															id="c-ig-{person.id}"
+															name="instagram"
+															value={person.instagram ?? ''}
+															placeholder="@handle"
+															class="field"
+														/>
+													</div>
+													<div class="flex flex-col gap-1">
+														<label for="c-pr-{person.id}" class="lbl">Pronouns</label>
+														<input
+															type="text"
+															id="c-pr-{person.id}"
+															name="pronouns"
+															value={person.pronouns ?? ''}
+															placeholder="they/them"
+															class="field"
+														/>
+													</div>
+													<div class="flex flex-col gap-1">
+														<label for="c-disc-{person.id}" class="lbl">Disciplines</label>
+														<input
+															type="text"
+															id="c-disc-{person.id}"
+															name="disciplines"
+															value={person.disciplines ?? ''}
+															placeholder="Stand up, improv"
+															class="field"
+														/>
+													</div>
+													<div class="flex flex-col gap-1">
+														<label for="c-addedby-{person.id}" class="lbl">Added by</label>
+														<div class="select-wrap">
+															<select
+																id="c-addedby-{person.id}"
+																name="added_by"
+																class="field select"
+															>
+																<option value="" selected={!person.added_by}>Not set</option>
+																{#each users as user (user)}
+																	<option
+																		value={user}
+																		selected={matchesUser(person.added_by, user)}
+																	>
+																		{displayUser(user)}
+																	</option>
+																{/each}
+																{#if legacyUser(person.added_by)}
+																	<option value={person.added_by} selected>
+																		{person.added_by}
+																	</option>
+																{/if}
+															</select>
+														</div>
+													</div>
+												</div>
+
+												<div class="flex flex-col gap-1">
+													<label for="c-notes-{person.id}" class="lbl">Notes</label>
+													<textarea id="c-notes-{person.id}" name="notes" rows="3" class="field"
+														>{person.notes ?? ''}</textarea
+													>
+												</div>
+
+												<label class="flex items-center gap-2 text-sm text-white/80">
+													<input
+														type="checkbox"
+														name="added_manually"
+														value="true"
+														checked={person.added_manually}
+														class="h-4 w-4"
+													/>
+													Added manually
+												</label>
+
+												<input type="hidden" name="person" value={person.id} />
+
+												<div class="flex gap-2">
+													<button
+														type="submit"
+														class="bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold tracking-[2px] text-black uppercase transition-opacity hover:opacity-85"
+													>
+														Save
+													</button>
+													<button
+														type="button"
+														onclick={() => (editingCast = null)}
+														class="page-btn">Cancel</button
+													>
+												</div>
+											</form>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					{:else if people.length === 0}
 						<p
 							class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70"
 						>
@@ -1144,66 +1411,6 @@
 </main>
 
 <style>
-	.show-tab {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		height: 34px;
-		padding: 0 12px;
-		border: 2px solid rgba(255, 255, 255, 0.18);
-		color: rgba(255, 255, 255, 0.55);
-		text-decoration: none;
-		transition:
-			border-color 150ms ease,
-			color 150ms ease;
-	}
-
-	.show-tab:hover {
-		border-color: rgba(255, 255, 255, 0.45);
-		color: rgba(255, 255, 255, 0.8);
-	}
-
-	.show-tab-active {
-		border-color: var(--city-color, var(--yellow));
-		color: var(--white);
-	}
-
-	.show-tab-dot {
-		width: 10px;
-		height: 10px;
-		flex-shrink: 0;
-		background: var(--city-color, var(--red));
-	}
-
-	.show-tab-date {
-		font-size: 12px;
-		line-height: 1;
-		font-weight: 800;
-		letter-spacing: 1px;
-		text-transform: uppercase;
-	}
-
-	.show-tab-city {
-		font-size: 11px;
-		line-height: 1;
-		font-weight: 700;
-		letter-spacing: 1px;
-		text-transform: uppercase;
-		opacity: 0.6;
-	}
-
-	.show-tab-flag {
-		padding: 2px 6px;
-		background: rgba(255, 255, 255, 0.12);
-		color: inherit;
-		font-size: 9px;
-		line-height: 1;
-		font-weight: 800;
-		letter-spacing: 1px;
-		text-transform: uppercase;
-		opacity: 0.7;
-	}
-
 	.tri {
 		display: inline-flex;
 		align-items: center;
@@ -1419,6 +1626,106 @@
 	}
 
 	/*
+	 * One chip per show a person on the cast list has been involved in.
+	 *
+	 * The parts wrap rather than being kept on one line: a chip like
+	 * "2026-12-02 New York Considering big Dropped" is wider than a 320px
+	 * viewport once the row padding is taken off, and `nowrap` made it spill
+	 * out of the page.
+	 */
+	.show-chip {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
+		padding: 3px 7px;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		font-size: 10px;
+		font-weight: 800;
+		letter-spacing: 1px;
+		text-transform: uppercase;
+		overflow-wrap: anywhere;
+	}
+
+	.status-applied {
+		border-color: rgba(255, 255, 255, 0.22);
+		color: rgba(255, 255, 255, 0.55);
+	}
+
+	/* A decided no, shown muted so it reads as closed rather than pending. */
+	.status-not_considering {
+		border-color: rgba(255, 255, 255, 0.12);
+		color: rgba(255, 255, 255, 0.3);
+	}
+
+	.status-considering {
+		border-color: var(--yellow);
+		color: var(--yellow);
+	}
+
+	.status-booked {
+		border-color: #7dc36e;
+		color: #7dc36e;
+	}
+
+	/* Past shows read as history rather than something still to action. */
+	.chip-past {
+		opacity: 0.55;
+	}
+
+	.chip-date {
+		color: rgba(255, 255, 255, 0.75);
+	}
+
+	.chip-city {
+		color: rgba(255, 255, 255, 0.45);
+	}
+
+	.chip-status {
+		opacity: 0.9;
+	}
+
+	.chip-tier {
+		padding: 1px 4px;
+		background: rgba(255, 255, 255, 0.14);
+	}
+
+	.chip-flag {
+		padding: 1px 4px;
+	}
+
+	.chip-dropped {
+		background: var(--red);
+		color: var(--white);
+	}
+
+	.chip-back {
+		background: #7dc36e;
+		color: var(--black);
+	}
+
+	.chip-returning {
+		background: #5ec8e5;
+		color: var(--black);
+	}
+
+	.chip-outreach-reached_out {
+		background: #5ec8e5;
+		color: var(--black);
+	}
+
+	.chip-outreach-confirmed {
+		background: #7dc36e;
+		color: var(--black);
+	}
+
+	.chip-busy {
+		background: var(--yellow);
+		color: var(--black);
+	}
+
+	/*
 	 * A set of related controls: status, tier, flags, outreach. Boxing them
 	 * rather than only spacing them apart means the boundaries still read when
 	 * the row wraps onto a second line on a phone.
@@ -1583,8 +1890,7 @@
 	@media (max-width: 700px) {
 		.page-btn,
 		.view-tab,
-		.page-num,
-		.show-tab {
+		.page-num {
 			height: 44px;
 		}
 
