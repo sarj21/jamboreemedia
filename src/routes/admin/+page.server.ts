@@ -29,11 +29,11 @@ const PAGE_SIZE = 25;
  */
 const ALL = 'all';
 
-/** Admin tabs are named after what they read: cast | claims. */
-type Tab = 'people' | 'bookings';
+/** Admin tabs are named after what they read: cast | claims | feedback. */
+type Tab = 'people' | 'bookings' | 'feedback';
 
 function isTab(value: string | null): value is Tab {
-	return value === 'bookings' || value === 'people';
+	return value === 'bookings' || value === 'people' || value === 'feedback';
 }
 
 /** Sub-filter on the per-show list. Defaults to the working list. */
@@ -55,8 +55,17 @@ const PERSON_COLUMNS =
 const APPEARANCE_COLUMNS =
 	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outreach_status,outcome_notes,outcome_notes_by,from_application,created_at';
 
+/** One anonymous note on the Feedback tab. */
+type FeedbackNote = {
+	id: number;
+	message: string;
+	created_at: string;
+};
+
 const empty = {
 	bookings: [] as ClaimSubmission[],
+	/** Anonymous notes for the selected show, on the Feedback tab. */
+	feedback: [] as FeedbackNote[],
 	/** Booked cast with no matching claim submission, for the bottom of the tab. */
 	missingClaims: [] as BookedCastMember[],
 	people: [] as PersonWithAppearance[],
@@ -239,6 +248,30 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 			bookedTotal: activeCast.length,
 			// The header reads total for the bookings count; this tab isn't paginated.
 			total: submissions.length
+		};
+	}
+
+	if (tab === 'feedback') {
+		const { data, error } = await getSupabase()
+			.from('feedback')
+			.select('id,message,created_at')
+			.eq('show_date', showDate)
+			// Newest first: the freshest note is the one worth reading.
+			.order('created_at', { ascending: false });
+
+		if (error) {
+			console.error('feedback select failed:', error);
+			return { ...empty, tab, selected: slug, loadError: error.message };
+		}
+
+		const feedback = (data ?? []) as FeedbackNote[];
+		return {
+			...empty,
+			tab,
+			selected: slug,
+			feedback,
+			// The header reads total for the note count; this tab isn't paginated.
+			total: feedback.length
 		};
 	}
 

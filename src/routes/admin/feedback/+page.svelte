@@ -41,7 +41,7 @@
 			</form>
 		</div>
 
-		<AdminTabs shows={showList} selected={null} active="feedback" />
+		<AdminTabs shows={showList} selected={null} />
 	</header>
 
 	<section class="mx-auto mt-8 w-full max-w-[900px]">

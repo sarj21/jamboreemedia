@@ -46,6 +46,8 @@
 	const editError = $derived((form as AddResult | null)?.editError ?? null);
 
 	const bookings = $derived(data.bookings as ClaimSubmission[]);
+	/** Anonymous notes for the selected show, on the Feedback tab. */
+	const feedback = $derived(data.feedback);
 	/** Booked cast with no matching submission, shown under the claims list. */
 	const missingClaims = $derived(data.missingClaims as BookedCastMember[]);
 	const bookedTotal = $derived(data.bookedTotal as number);
@@ -58,7 +60,7 @@
 	const loadError = $derived(data.loadError as string | null);
 	const tableMissing = $derived(data.tableMissing as boolean);
 	const selected = $derived(data.selected as string);
-	const tab = $derived(data.tab as 'bookings' | 'people');
+	const tab = $derived(data.tab as 'bookings' | 'people' | 'feedback');
 	const scope = $derived(
 		data.scope as 'applied' | 'considering' | 'booked' | 'not_considering' | 'all'
 	);
@@ -82,8 +84,16 @@
 
 	const selectedShow = $derived(showList.find((s) => showSlug(s.showDate ?? s.date) === selected));
 
-	/** Page title: the cast list, or the two per-show views. */
-	const heading = $derived(selected === 'all' ? 'Cast' : tab === 'people' ? 'Booking' : 'Claims');
+	/** Page title: the cast list, or one of the per-show views. */
+	const heading = $derived(
+		selected === 'all'
+			? 'Cast'
+			: tab === 'people'
+				? 'Booking'
+				: tab === 'bookings'
+					? 'Claims'
+					: 'Feedback'
+	);
 
 	const pageNumbers = $derived.by(() => {
 		if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i + 1);
@@ -150,11 +160,11 @@
 		return `/admin?show=${selected}&tab=people&scope=${nextScope}&page=1`;
 	}
 
-	/** Link for one of the two views, carrying the selected show with it. */
-	function viewUrl(nextTab: 'people' | 'bookings'): string {
+	/** Link for one of the per-show views, carrying the selected show with it. */
+	function viewUrl(nextTab: 'people' | 'bookings' | 'feedback'): string {
 		return nextTab === 'people'
 			? `/admin?show=${selected}&tab=people&scope=${scope}`
-			: `/admin?show=${selected}&tab=bookings`;
+			: `/admin?show=${selected}&tab=${nextTab}`;
 	}
 
 	/** Close any open drawer before another opens, so they never stack. */
@@ -189,6 +199,9 @@
 						{total}
 						{total === 1 ? 'person' : 'people'} in this list &middot; {counts.booked}
 						{counts.booked === 1 ? 'booked' : 'booked'} overall
+					{:else if tab === 'feedback'}
+						{total}
+						{total === 1 ? 'note' : 'notes'} &middot; anonymous, no names stored
 					{:else}
 						{total}
 						{total === 1 ? 'person' : 'people'} &middot; {defenders.length}
@@ -217,13 +230,21 @@
 				Cast
 			</a>
 			{#if selected !== 'all'}
-				<!-- Claims are per show, so the tab only exists once one is picked. -->
+				<!-- Claims and feedback are per show, so these tabs only exist once
+				one is picked. -->
 				<a
 					href={viewUrl('bookings')}
 					aria-current={tab === 'bookings' ? 'true' : undefined}
 					class="view-tab {tab === 'bookings' ? 'view-tab-active' : ''}"
 				>
 					Claims
+				</a>
+				<a
+					href={viewUrl('feedback')}
+					aria-current={tab === 'feedback' ? 'true' : undefined}
+					class="view-tab {tab === 'feedback' ? 'view-tab-active' : ''}"
+				>
+					Feedback
 				</a>
 			{/if}
 		</nav>
@@ -1380,6 +1401,23 @@
 				{/key}
 			</div>
 			{@render pagination(false)}
+		{:else if tab === 'feedback'}
+			{#if feedback.length === 0}
+				<p class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70">
+					No feedback for this show yet.
+				</p>
+			{:else}
+				<ul class="m-0 flex list-none flex-col gap-3 p-0">
+					{#each feedback as note (note.id)}
+						<li class="border-2 border-white/10 bg-white/5 p-4">
+							<div class="text-[11px] text-white/35">{submittedAt(note.created_at)}</div>
+							<p class="mt-1 mb-0 text-sm leading-relaxed whitespace-pre-wrap text-white/85">
+								{note.message}
+							</p>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{:else}
 			{#if bookings.length === 0}
 				<p class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70">

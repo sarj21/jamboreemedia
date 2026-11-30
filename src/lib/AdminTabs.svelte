@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The admin bar shared by every /admin screen: the date picker (one tab per
-	 * show, plus All), then the two icon links, then whatever page you are on.
+	 * show, plus All), then the edit-shows icon, then whatever page you are on.
 	 *
 	 * Extracted so the shows and feedback pages navigate back to the cast list
 	 * the same way the cast list does, without each one growing its own copy of
@@ -19,7 +19,7 @@
 		/** The selected tab: a show slug, 'all', or null when none applies. */
 		selected?: string | null;
 		/** Which icon link marks the page you are already on. */
-		active?: 'shows' | 'feedback' | null;
+		active?: 'shows' | null;
 	} = $props();
 
 	function slugFor(show: Show): string {
@@ -73,26 +73,6 @@
 			>
 				<path d="M12 20h9"></path>
 				<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
-			</svg>
-		</a>
-		<a
-			href="/admin/feedback"
-			class="icon-btn {active === 'feedback' ? 'icon-btn-active' : ''}"
-			title="Feedback"
-			aria-label="Feedback"
-		>
-			<svg
-				width="15"
-				height="15"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2.5"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
 			</svg>
 		</a>
 	</span>
@@ -167,8 +147,8 @@
 	}
 
 	/*
-	 * The two icon links sit at the end of the date picker rather than in the
-	 * button row, so the top bar keeps exactly one button: sign out.
+	 * The edit-shows icon sits at the end of the date picker rather than in
+	 * the button row, so the top bar keeps exactly one button: sign out.
 	 */
 	.icon-cluster {
 		display: inline-flex;
