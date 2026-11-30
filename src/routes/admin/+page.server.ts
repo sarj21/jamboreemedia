@@ -4,7 +4,8 @@ import { getSupabase } from '$lib/supabase';
 import { readSession, sessionCookie } from '$lib/admin';
 import { listActiveShows, listAllShows } from '$lib/shows-db';
 import { findShowBySlug, showKey, showSlug, type Show } from '$lib/show';
-import type { Booking } from '$lib/rows';
+import type { Booking, BookedCastMember, ClaimSubmission } from '$lib/rows';
+import { bestNameMatch } from '$lib/name-match';
 import {
 	isOutreachStatus,
 	normalizeHandle,
@@ -55,7 +56,9 @@ const APPEARANCE_COLUMNS =
 	'id,person_id,show_date,status,tier,busy,dropped,should_rebook,returning,reached_out_by,outreach_status,outcome_notes,outcome_notes_by,from_application,created_at';
 
 const empty = {
-	bookings: [] as Booking[],
+	bookings: [] as ClaimSubmission[],
+	/** Booked cast with no matching claim submission, for the bottom of the tab. */
+	missingClaims: [] as BookedCastMember[],
 	people: [] as PersonWithAppearance[],
 	/** The cast list, only populated when a show is not selected. */
 	cast: [] as PersonHistory[],
@@ -168,27 +171,74 @@ async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
 	const showDate = show ? showKey(show) : '1970-01-01';
 
 	if (tab === 'bookings') {
-		const { data, error } = await getSupabase()
-			.from('bookings')
-			.select(
-				'id,show_date,name,pronouns,payment_handle,wants_to_defend,claim_description,created_at'
-			)
-			.eq('show_date', showDate)
-			.order('created_at', { ascending: true });
+		const [bookingsResult, castResult] = await Promise.all([
+			getSupabase()
+				.from('bookings')
+				.select(
+					'id,show_date,name,pronouns,payment_handle,wants_to_defend,claim_description,created_at'
+				)
+				.eq('show_date', showDate)
+				.order('created_at', { ascending: true }),
+			// Who we actually booked, so submissions can be matched back to
+			// the cast and the ones still outstanding can be listed.
+			getSupabase()
+				.from('appearances')
+				.select('dropped, person:people!inner(id,name,pronouns,instagram)')
+				.eq('show_date', showDate)
+				.eq('status', 'booked')
+		]);
 
-		if (error) {
-			console.error('bookings select failed:', error);
-			return { ...empty, tab, selected: slug, loadError: error.message };
+		if (bookingsResult.error) {
+			console.error('bookings select failed:', bookingsResult.error);
+			return { ...empty, tab, selected: slug, loadError: bookingsResult.error.message };
 		}
 
-		const bookings = (data ?? []) as Booking[];
+		if (castResult.error) {
+			// The submissions are still worth showing; only the "not submitted
+			// yet" panel depends on the cast read.
+			console.error('booked cast select failed:', castResult.error);
+		}
+
+		type CastPersonRow = Pick<Person, 'id' | 'name' | 'pronouns' | 'instagram'>;
+		type BookedRow = {
+			dropped: boolean;
+			person: CastPersonRow | CastPersonRow[] | null;
+		};
+
+		const bookedCast = ((castResult.data ?? []) as unknown as BookedRow[])
+			.map((row): BookedCastMember | null => {
+				const person = Array.isArray(row.person) ? row.person[0] : row.person;
+				if (!person) return null;
+				return { ...person, dropped: row.dropped };
+			})
+			.filter((person): person is BookedCastMember => person !== null)
+			.sort((a, b) => a.name.localeCompare(b.name));
+
+		const bookings = (bookingsResult.data ?? []) as Booking[];
+		const matchedIds = new Set<number>();
+
+		const submissions: ClaimSubmission[] = bookings.map((booking) => {
+			const match = bestNameMatch(booking.name, bookedCast);
+			if (match) matchedIds.add(match.candidate.id);
+			return {
+				...booking,
+				matched_person: match ? { id: match.candidate.id, name: match.candidate.name } : null
+			};
+		});
+
+		// Dropped people are not expected to submit; everyone else booked is.
+		const activeCast = bookedCast.filter((person) => !person.dropped);
+		const missingClaims = activeCast.filter((person) => !matchedIds.has(person.id));
+
 		return {
 			...empty,
 			tab,
 			selected: slug,
-			bookings,
+			bookings: submissions,
+			missingClaims,
+			bookedTotal: activeCast.length,
 			// The header reads total for the bookings count; this tab isn't paginated.
-			total: bookings.length
+			total: submissions.length
 		};
 	}
 

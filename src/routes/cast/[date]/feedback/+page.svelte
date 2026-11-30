@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance as kitEnhance } from '$app/forms';
 	import { superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
 	import type { PageProps } from './$types';
@@ -15,6 +16,12 @@
 	} = superForm(data.form, {
 		validators: zod4Client(feedbackSchema)
 	});
+
+	type GateResult = { gateError?: string };
+	type FeedbackResult = { submitError?: string | null };
+
+	const gateError = $derived((form as GateResult | null)?.gateError ?? null);
+	const submitError = $derived((form as FeedbackResult | null)?.submitError ?? null);
 </script>
 
 <svelte:head>
@@ -55,61 +62,82 @@
 	<section
 		class="relative z-[3] mx-auto mt-[clamp(24px,4vh,48px)] flex w-full max-w-[700px] flex-col gap-5"
 	>
-		<form method="POST" use:enhance class="flex flex-col gap-5">
-			<div class="flex flex-col gap-2">
-				<label for="message" class="lbl">Your feedback</label>
-				<textarea
-					id="message"
-					name="message"
-					bind:value={$formData.message}
-					{...$constraints.message}
-					rows="7"
-					placeholder="What worked, what didn't, what you'd change"
-					required
-					class="field resize-y"></textarea>
-				{#if $errors.message}
-					<p class="err">{$errors.message}</p>
-				{/if}
-			</div>
+		{#if !data.unlocked}
+			<!-- The gate. The feedback box does not exist on the page until this
+			password has been accepted, so the form itself is not reachable
+			without it. -->
+			<form method="POST" action="?/unlock" use:kitEnhance class="flex flex-col gap-5">
+				<p class="m-0 text-lg leading-relaxed text-white/80">
+					You should have gotten a password from Steven. Enter it below to open the feedback form.
+				</p>
 
-			<div class="flex flex-col gap-2">
-				<label for="password" class="lbl">Password</label>
-				<input
-					type="password"
-					id="password"
-					name="password"
-					bind:value={$formData.password}
-					{...$constraints.password}
-					placeholder="Password"
-					required
-					autocomplete="off"
-					spellcheck="false"
-					class="field"
-				/>
-				<p class="hint">The password you were given with the link to this page.</p>
-				{#if $errors.password}
-					<p class="err">{$errors.password}</p>
-				{/if}
-			</div>
+				<div class="flex flex-col gap-2">
+					<label for="password" class="lbl">Password</label>
+					<input
+						type="password"
+						id="password"
+						name="password"
+						placeholder="Password"
+						required
+						autocomplete="current-password"
+						class="field"
+					/>
+					{#if gateError}
+						<p class="err">{gateError}</p>
+					{/if}
+				</div>
 
-			{#if form?.submitError}
-				<p class="err">{form.submitError}</p>
-			{/if}
-
-			<button
-				type="submit"
-				class="group relative flex items-center justify-between overflow-hidden bg-[var(--yellow)] px-6 py-4 text-[clamp(20px,3vw,28px)] leading-[0.8] font-extrabold tracking-[-0.04em] text-black uppercase active:scale-[0.98]"
-			>
-				<span
-					class="absolute inset-0 translate-y-full bg-[var(--red)] transition-transform duration-250 group-hover:translate-y-0"
-				></span>
-				<span class="relative z-[1] leading-[0.8]">Send it</span>
-				<span
-					class="relative z-[1] flex translate-y-[-0.08em] items-center leading-none transition-transform duration-250 group-hover:translate-x-[10px]"
-					>→</span
+				<button
+					type="submit"
+					class="group relative flex items-center justify-between overflow-hidden bg-[var(--yellow)] px-6 py-4 text-[clamp(20px,3vw,28px)] leading-[0.8] font-extrabold tracking-[-0.04em] text-black uppercase active:scale-[0.98]"
 				>
-			</button>
-		</form>
+					<span
+						class="absolute inset-0 translate-y-full bg-[var(--red)] transition-transform duration-250 group-hover:translate-y-0"
+					></span>
+					<span class="relative z-[1] leading-[0.8]">Unlock</span>
+					<span
+						class="relative z-[1] flex translate-y-[-0.08em] items-center leading-none transition-transform duration-250 group-hover:translate-x-[10px]"
+						>→</span
+					>
+				</button>
+			</form>
+		{:else}
+			<form method="POST" action="?/send" use:enhance class="flex flex-col gap-5">
+				<div class="flex flex-col gap-2">
+					<label for="message" class="lbl">Your feedback</label>
+					<textarea
+						id="message"
+						name="message"
+						bind:value={$formData.message}
+						{...$constraints.message}
+						rows="7"
+						placeholder="What worked, what didn't, what you'd change"
+						required
+						class="field resize-y"></textarea>
+					{#if $errors.message}
+						<p class="err">{$errors.message}</p>
+					{/if}
+				</div>
+
+				{#if submitError}
+					<p class="err">{submitError}</p>
+				{/if}
+
+				<button
+					type="submit"
+					class="group relative flex items-center justify-between overflow-hidden bg-[var(--yellow)] px-6 py-4 text-[clamp(20px,3vw,28px)] leading-[0.8] font-extrabold tracking-[-0.04em] text-black uppercase active:scale-[0.98]"
+				>
+					<span
+						class="absolute inset-0 translate-y-full bg-[var(--red)] transition-transform duration-250 group-hover:translate-y-0"
+					></span>
+					<span class="relative z-[1] leading-[0.8]">Send it</span>
+					<span
+						class="relative z-[1] flex translate-y-[-0.08em] items-center leading-none transition-transform duration-250 group-hover:translate-x-[10px]"
+						>→</span
+					>
+				</button>
+			</form>
+		{/if}
 	</section>
 </main>
 
@@ -135,13 +163,6 @@
 		letter-spacing: 2px;
 		text-transform: uppercase;
 		color: rgba(255, 255, 255, 0.9);
-	}
-
-	.hint {
-		margin: 0;
-		font-size: 12px;
-		line-height: 1.5;
-		color: rgba(255, 255, 255, 0.55);
 	}
 
 	.err {

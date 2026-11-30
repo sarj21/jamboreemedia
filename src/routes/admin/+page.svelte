@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
-	import type { Booking } from '$lib/rows';
+	import type { BookedCastMember, ClaimSubmission } from '$lib/rows';
 	import type { PersonHistory, OutreachStatus, PersonWithAppearance, Status } from '$lib/people';
 	import {
 		OUTREACH_LABEL,
@@ -13,6 +13,7 @@
 	} from '$lib/people';
 	import { showSlug } from '$lib/show';
 	import type { Show } from '$lib/show';
+	import { normalizeName } from '$lib/name-match';
 	import AdminTabs from '$lib/AdminTabs.svelte';
 
 	import { enhance } from '$app/forms';
@@ -44,7 +45,10 @@
 	const actionError = $derived((form as AddResult | null)?.actionError ?? null);
 	const editError = $derived((form as AddResult | null)?.editError ?? null);
 
-	const bookings = $derived(data.bookings as Booking[]);
+	const bookings = $derived(data.bookings as ClaimSubmission[]);
+	/** Booked cast with no matching submission, shown under the claims list. */
+	const missingClaims = $derived(data.missingClaims as BookedCastMember[]);
+	const bookedTotal = $derived(data.bookedTotal as number);
 	const people = $derived(data.people as PersonWithAppearance[]);
 	/** The cast list, populated only when no show is selected. */
 	const cast = $derived(data.cast as PersonHistory[]);
@@ -105,6 +109,14 @@
 	/** "steven" -> "Steven", for the attribution dropdowns. */
 	function displayUser(name: string): string {
 		return name.charAt(0).toUpperCase() + name.slice(1);
+	}
+
+	/** A match worth flagging: the submitted name is not the cast name. */
+	function isFuzzyMatch(booking: ClaimSubmission): boolean {
+		return (
+			booking.matched_person !== null &&
+			normalizeName(booking.matched_person.name) !== normalizeName(booking.name)
+		);
 	}
 
 	/** Whether a stored attribution refers to this account, ignoring case. */
@@ -1368,44 +1380,114 @@
 				{/key}
 			</div>
 			{@render pagination(false)}
-		{:else if bookings.length === 0}
-			<p class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70">
-				No responses yet.
-			</p>
 		{:else}
-			<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
-				{#each bookings as b (b.id)}
-					<li class="border-2 border-white/10 bg-white/5 px-3 py-2">
-						<div class="min-w-0 flex-1">
-							<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-								<span class="text-[15px] leading-tight font-extrabold tracking-[-0.02em] uppercase">
-									{b.name}
-								</span>
-								{#if b.pronouns}
-									<span class="text-xs text-white/50">({b.pronouns})</span>
+			{#if bookings.length === 0}
+				<p class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70">
+					No responses yet.
+				</p>
+			{:else}
+				<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+					{#each bookings as b (b.id)}
+						<li class="border-2 border-white/10 bg-white/5 px-3 py-2">
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+									<span
+										class="text-[15px] leading-tight font-extrabold tracking-[-0.02em] uppercase"
+									>
+										{b.name}
+									</span>
+									{#if b.pronouns}
+										<span class="text-xs text-white/50">({b.pronouns})</span>
+									{/if}
+									<span class="text-xs text-white/50">{b.payment_handle}</span>
+									{#if b.matched_person && isFuzzyMatch(b)}
+										<span class="state-tag tag-match" title="Fuzzy matched to the booked cast">
+											✓ Matched {b.matched_person.name}
+										</span>
+									{:else if !b.matched_person}
+										<span
+											class="state-tag tag-unmatched"
+											title="No booked cast member matched this name"
+										>
+											No cast match
+										</span>
+									{/if}
+								</div>
+
+								<div class="mt-0.5 text-[11px] text-white/35">
+									{submittedAt(b.created_at)}
+								</div>
+
+								{#if b.wants_to_defend}
+									<div
+										class="mt-1 border-l-2 border-[var(--yellow)] pl-2 text-[13px] leading-snug whitespace-pre-wrap text-white/80"
+									>
+										{b.claim_description || '—'}
+									</div>
+								{:else}
+									<div class="mt-1 text-[10px] font-bold tracking-[2px] text-white/25 uppercase">
+										Not defending
+									</div>
 								{/if}
-								<span class="text-xs text-white/50">{b.payment_handle}</span>
 							</div>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
-							<div class="mt-0.5 text-[11px] text-white/35">
-								{submittedAt(b.created_at)}
-							</div>
+			<!-- Who we booked but have not heard from. A fuzzy match above removes
+			someone from this list, so a wrong name pairing can hide a person. -->
+			{#if bookedTotal > 0}
+				<div class="mt-6 flex flex-col gap-3 border-t-2 border-white/10 pt-6">
+					<div class="flex flex-wrap items-baseline justify-between gap-2">
+						<h2 class="m-0 text-xs font-extrabold tracking-[2px] text-white/70 uppercase">
+							Haven't submitted yet
+						</h2>
+						<span class="text-xs text-white/45">
+							{missingClaims.length} of {bookedTotal} still to submit
+						</span>
+					</div>
 
-							{#if b.wants_to_defend}
-								<div
-									class="mt-1 border-l-2 border-[var(--yellow)] pl-2 text-[13px] leading-snug whitespace-pre-wrap text-white/80"
+					{#if missingClaims.length === 0}
+						<p class="m-0 border-l-4 border-[#7dc36e] bg-white/5 px-4 py-3 text-sm text-white/70">
+							Everyone booked has submitted a claim.
+						</p>
+					{:else}
+						<p class="m-0 text-sm leading-relaxed text-white/50">
+							Booked on the cast, with no name match in the responses above. If someone used a
+							different name, they may still show up here.
+						</p>
+						<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+							{#each missingClaims as person (person.id)}
+								<li
+									class="flex flex-wrap items-center justify-between gap-2 border-2 border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2"
 								>
-									{b.claim_description || '—'}
-								</div>
-							{:else}
-								<div class="mt-1 text-[10px] font-bold tracking-[2px] text-white/25 uppercase">
-									Not defending
-								</div>
-							{/if}
-						</div>
-					</li>
-				{/each}
-			</ul>
+									<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+										<span
+											class="text-[15px] leading-tight font-extrabold tracking-[-0.02em] uppercase"
+										>
+											{person.name}
+										</span>
+										{#if person.pronouns}
+											<span class="text-xs text-white/50">({person.pronouns})</span>
+										{/if}
+									</div>
+									{#if person.instagram}
+										<a
+											href={instagramUrl(person.instagram)}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="text-xs text-white/60 underline decoration-white/25 underline-offset-2 transition-colors hover:text-[var(--yellow)]"
+										>
+											@{person.instagram}
+										</a>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 	</section>
 </main>
@@ -1608,6 +1690,18 @@
 	.tag-back {
 		background: #7dc36e;
 		color: var(--black);
+	}
+
+	/* The cast member a claim was fuzzy matched to. */
+	.tag-match {
+		border: 1px solid rgba(125, 195, 110, 0.6);
+		color: #a6e39b;
+	}
+
+	/* A submission with no booked cast member behind it. */
+	.tag-unmatched {
+		border: 1px solid rgba(255, 255, 255, 0.25);
+		color: rgba(255, 255, 255, 0.45);
 	}
 
 	.tag-returning {
