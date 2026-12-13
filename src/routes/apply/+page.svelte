@@ -7,7 +7,7 @@
 
 <svelte:head>
 	<title>Apply — Jamboree Media</title>
-	{#each metaTags( { title: 'Apply to perform — Jamboree Media', description: 'Interested in performing on Jamboree? Pick a date that suits you, or send a general application and we will reach out.' } ) as { attr, key, content }}
+	{#each metaTags( { title: 'Apply to perform — Jamboree Media', description: 'Interested in performing on Jamboree? Pick a date that suits you, or send a general application and we will reach out.' } ) as { attr, key, content } (key)}
 		<meta {...{ [attr]: key, content }} />
 	{/each}
 </svelte:head>
@@ -44,7 +44,7 @@
 			<div class="border-l-4 border-[var(--yellow)] bg-white/5 p-5">
 				<p class="m-0 text-lg font-bold text-[var(--yellow)]">No shows are open right now.</p>
 				<p class="m-0 mt-2 text-sm leading-relaxed text-white/70">
-					Send a general application instead and we'll reach out when we set a new date.
+					Send a general application below and we'll reach out when we set a new date.
 				</p>
 			</div>
 		{:else}
@@ -79,26 +79,29 @@
 					</div>
 				</a>
 			{/each}
-
-			<!-- Fallback, for when none of the above dates suit. -->
-			<a
-				href="/apply/general"
-				class="group mt-2 flex items-center justify-between gap-3 border-2 border-dashed border-white/20 p-5 no-underline transition-colors hover:border-white/40"
-			>
-				<span>
-					<span class="block text-sm font-extrabold tracking-[2px] text-white/80 uppercase">
-						None of these work?
-					</span>
-					<span class="mt-1 block text-sm leading-relaxed text-white/55">
-						Send a general application and tell us when you're free.
-					</span>
-				</span>
-				<span
-					class="shrink-0 text-xl font-extrabold text-[var(--yellow)] transition-transform duration-250 group-hover:translate-x-[8px]"
-					aria-hidden="true">&rarr;</span
-				>
-			</a>
 		{/if}
+
+		<!--
+			Always available. With dates open it is the fallback for people none of
+			them suit; with no dates open it is the only way to apply.
+		-->
+		<a
+			href="/apply/general"
+			class="group mt-2 flex items-center justify-between gap-3 border-2 border-dashed border-white/20 p-5 no-underline transition-colors hover:border-white/40"
+		>
+			<span>
+				<span class="block text-sm font-extrabold tracking-[2px] text-white/80 uppercase">
+					{data.openShows.length === 0 ? 'Apply for a future show' : 'None of these work?'}
+				</span>
+				<span class="mt-1 block text-sm leading-relaxed text-white/55">
+					Send a general application and tell us when you're free.
+				</span>
+			</span>
+			<span
+				class="shrink-0 text-xl font-extrabold text-[var(--yellow)] transition-transform duration-250 group-hover:translate-x-[8px]"
+				aria-hidden="true">&rarr;</span
+			>
+		</a>
 	</section>
 </main>
 

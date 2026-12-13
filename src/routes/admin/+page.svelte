@@ -11,7 +11,7 @@
 		instagramUrl,
 		isPastShow
 	} from '$lib/people';
-	import { showSlug } from '$lib/show';
+	import { showKey, showSlug } from '$lib/show';
 	import type { Show } from '$lib/show';
 	import { normalizeName } from '$lib/name-match';
 	import AdminTabs from '$lib/AdminTabs.svelte';
@@ -28,6 +28,7 @@
 		field?: string;
 		added?: boolean;
 		alreadyExisted?: boolean;
+		addedTo?: string | null;
 		edited?: boolean;
 		name?: string;
 		instagram?: string;
@@ -40,6 +41,15 @@
 	let transferring = $state<number | null>(null);
 	/** Which cast card on `?show=all` has its edit form open. */
 	let editingCast = $state<number | null>(null);
+	/** Which cast card on `?show=all` has its "add to show" form open. */
+	let addingToShow = $state<number | null>(null);
+	/** Whether the Claims tab is showing submissions or just payment handles. */
+	let claimsView = $state<'claims' | 'venmos'>('claims');
+	/** Briefly true after the copy button succeeds. */
+	let venmoCopied = $state(false);
+	let venmoCopyTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Show chosen in the add form while the cast list is open. */
+	let addShowTarget = $state('');
 
 	const addErrors = $derived((form as AddResult | null)?.addError ?? null);
 	const actionError = $derived((form as AddResult | null)?.actionError ?? null);
@@ -73,9 +83,44 @@
 	const rangeEnd = $derived(Math.min(page * pageSize, total));
 
 	const defenders = $derived(bookings.filter((b) => b.wants_to_defend));
+
+	/**
+	 * Unique payment handles for this show's claims. Grouping is case- and
+	 * @-insensitive, so someone who submitted twice (or typed their handle
+	 * with a different case) appears once. The names show who used it.
+	 */
+	type VenmoGroup = {
+		key: string;
+		handle: string;
+		names: string[];
+		submissions: number;
+	};
+
+	const venmoGroups = $derived.by(() => {
+		// A null-prototype object rather than a Map: the grouping is local to
+		// this derivation, and handles are arbitrary text (including "__proto__").
+		const groups: Record<string, VenmoGroup> = Object.create(null);
+		for (const booking of bookings) {
+			const handle = (booking.payment_handle ?? '').trim();
+			const key = handle.replace(/^@+/, '').toLowerCase();
+			if (!key) continue;
+			const existing = groups[key];
+			if (existing) {
+				existing.submissions += 1;
+				if (!existing.names.includes(booking.name)) existing.names.push(booking.name);
+			} else {
+				groups[key] = { key, handle, names: [booking.name], submissions: 1 };
+			}
+		}
+		return Object.values(groups).sort((a, b) => a.key.localeCompare(b.key));
+	});
+
 	// Shows come from the database so they can be added without a deploy.
 	const showList = $derived(data.showList as Show[]);
-	const allShows = $derived(showList.filter((s) => showSlug(s.showDate ?? s.date) !== selected));
+	// Archived shows stay in the tab bar but are not destinations for a new
+	// appearance. The current show is excluded too: it is already on screen.
+	const activeShows = $derived((data.activeShowList as Show[] | undefined) ?? []);
+	const targetShows = $derived(activeShows.filter((s) => showSlug(showKey(s)) !== selected));
 
 	// Configured admin names for the attribution pickers, and how long the
 	// reorder/removal animations run (none when reduced motion is requested).
@@ -175,6 +220,39 @@
 	function toggleTransfer(id: number) {
 		transferring = transferring === id ? null : id;
 		editing = null;
+	}
+
+	/** Cast-list drawers are mutually exclusive, like the per-show ones. */
+	function toggleCastEdit(id: number) {
+		editingCast = editingCast === id ? null : id;
+		addingToShow = null;
+	}
+	function toggleAddToShow(id: number) {
+		addingToShow = addingToShow === id ? null : id;
+		editingCast = null;
+	}
+
+	/** Active shows this person is not already part of. */
+	function showsNotOn(person: PersonHistory): Show[] {
+		return targetShows.filter(
+			(show) => !person.appearances.some((a) => a.show_date === showKey(show))
+		);
+	}
+
+	/** Copy the deduped handles, one per line, for pasting into Venmo. */
+	async function copyVenmos() {
+		if (venmoGroups.length === 0) return;
+		try {
+			await navigator.clipboard.writeText(venmoGroups.map((group) => group.handle).join('\n'));
+			venmoCopied = true;
+			if (venmoCopyTimer) clearTimeout(venmoCopyTimer);
+			venmoCopyTimer = setTimeout(() => {
+				venmoCopied = false;
+				venmoCopyTimer = null;
+			}, 1500);
+		} catch (err) {
+			console.error('copy payment handles failed:', err);
+		}
 	}
 </script>
 
@@ -364,9 +442,19 @@
 
 				{#if actionResult?.added}
 					<p class="m-0 border-l-4 border-[#7dc36e] bg-white/5 px-4 py-3 text-sm text-white/70">
-						{actionResult.alreadyExisted
-							? 'They were already on the cast, so their record was left as it was.'
-							: 'Added to the cast.'}
+						{#if actionResult.alreadyExisted}
+							They were already on the cast{actionResult.addedTo
+								? `, and were added to ${actionResult.addedTo}`
+								: ', so their record was left as it was'}.
+						{:else}
+							Added to the cast{actionResult.addedTo ? ` and to ${actionResult.addedTo}` : ''}.
+						{/if}
+					</p>
+				{/if}
+
+				{#if actionResult?.addedTo && !actionResult.added}
+					<p class="m-0 border-l-4 border-[#7dc36e] bg-white/5 px-4 py-3 text-sm text-white/70">
+						Added to {actionResult.addedTo}. Their other shows are unchanged.
 					</p>
 				{/if}
 
@@ -385,7 +473,10 @@
 							use:enhance={() => {
 								return async ({ result, update }) => {
 									await update({ reset: result.type === 'success' });
-									if (result.type === 'success') adding = false;
+									if (result.type === 'success') {
+										adding = false;
+										addShowTarget = '';
+									}
 								};
 							}}
 							class="flex flex-col gap-3"
@@ -499,7 +590,54 @@
 								<textarea id="add-notes" name="notes" rows="2" class="field"></textarea>
 							</div>
 
-							{#if selectedShow}
+							{#if selected === 'all'}
+								<div class="grid gap-3 sm:grid-cols-2">
+									<div class="flex flex-col gap-1">
+										<label
+											for="add-show"
+											class="text-xs font-extrabold tracking-[2px] text-white/70 uppercase"
+										>
+											Add to show
+										</label>
+										<div class="select-wrap">
+											<select
+												id="add-show"
+												name="add_show"
+												bind:value={addShowTarget}
+												class="field select"
+											>
+												<option value="">No show &mdash; cast only</option>
+												{#each activeShows as target (showSlug(showKey(target)))}
+													<option value={showSlug(showKey(target))}>
+														{target.date} &middot; {target.city}
+													</option>
+												{/each}
+											</select>
+										</div>
+										<p class="m-0 text-[11px] text-white/35">
+											Adding a show leaves every other appearance alone.
+										</p>
+									</div>
+
+									{#if addShowTarget}
+										<div class="flex flex-col gap-1">
+											<label
+												for="add-status-all"
+												class="text-xs font-extrabold tracking-[2px] text-white/70 uppercase"
+											>
+												Status
+											</label>
+											<div class="select-wrap">
+												<select id="add-status-all" name="status" class="field select">
+													{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+														<option {value}>{label}</option>
+													{/each}
+												</select>
+											</div>
+										</div>
+									{/if}
+								</div>
+							{:else if selectedShow}
 								<label class="flex items-center gap-2 text-sm text-white/80">
 									<input type="checkbox" name="on_this_show" value="true" checked class="h-4 w-4" />
 									Put them on {selectedShow.city}
@@ -636,14 +774,24 @@
 												{/if}
 											</div>
 
-											<button
-												type="button"
-												onclick={() => (editingCast = editingCast === person.id ? null : person.id)}
-												aria-expanded={editingCast === person.id}
-												class="page-btn"
-											>
-												✎ Edit
-											</button>
+											<div class="flex shrink-0 gap-1">
+												<button
+													type="button"
+													onclick={() => toggleAddToShow(person.id)}
+													aria-expanded={addingToShow === person.id}
+													class="page-btn"
+												>
+													+ Add to show
+												</button>
+												<button
+													type="button"
+													onclick={() => toggleCastEdit(person.id)}
+													aria-expanded={editingCast === person.id}
+													class="page-btn"
+												>
+													✎ Edit
+												</button>
+											</div>
 										</div>
 
 										{#if person.instagram}
@@ -690,6 +838,94 @@
 											</div>
 										{:else}
 											<div class="mt-2 text-xs text-white/35">Not on any show yet.</div>
+										{/if}
+
+										<!--
+											Add to one more show: this inserts a new appearance and
+											leaves every show they are already on untouched.
+										-->
+										{#if addingToShow === person.id}
+											{@const available = showsNotOn(person)}
+											<div class="mt-3 flex flex-col gap-2 border-t-2 border-white/10 pt-3">
+												<h3
+													class="m-0 text-[11px] font-extrabold tracking-[2px] text-white/60 uppercase"
+												>
+													Add {person.name} to a show
+												</h3>
+
+												{#if available.length === 0}
+													<p class="m-0 text-sm text-white/50">
+														They are already on every active show.
+													</p>
+												{:else}
+													<form
+														method="POST"
+														action="?/addToShow"
+														use:enhance={() => {
+															return async ({ result, update }) => {
+																await update({ reset: false });
+																if (result.type === 'success') addingToShow = null;
+															};
+														}}
+														class="flex flex-col gap-3"
+													>
+														<div class="grid gap-3 sm:grid-cols-2">
+															<div class="flex flex-col gap-1">
+																<label for="addshow-show-{person.id}" class="lbl">Show</label>
+																<div class="select-wrap">
+																	<select
+																		id="addshow-show-{person.id}"
+																		name="target"
+																		class="field select"
+																	>
+																		{#each available as target (showSlug(showKey(target)))}
+																			<option value={showSlug(showKey(target))}>
+																				{target.date} &middot; {target.city}
+																			</option>
+																		{/each}
+																	</select>
+																</div>
+															</div>
+															<div class="flex flex-col gap-1">
+																<label for="addshow-status-{person.id}" class="lbl">Status</label>
+																<div class="select-wrap">
+																	<select
+																		id="addshow-status-{person.id}"
+																		name="status"
+																		class="field select"
+																	>
+																		{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
+																			<option {value}>{label}</option>
+																		{/each}
+																	</select>
+																</div>
+															</div>
+														</div>
+
+														<p class="m-0 text-[11px] text-white/35">
+															This adds a show; it never moves them off one they are already on.
+														</p>
+
+														<input type="hidden" name="person" value={person.id} />
+
+														<div class="flex gap-2">
+															<button
+																type="submit"
+																class="bg-[var(--yellow)] px-4 py-2 text-xs font-extrabold tracking-[2px] text-black uppercase transition-opacity hover:opacity-85"
+															>
+																Add to show
+															</button>
+															<button
+																type="button"
+																onclick={() => (addingToShow = null)}
+																class="page-btn"
+															>
+																Cancel
+															</button>
+														</div>
+													</form>
+												{/if}
+											</div>
 										{/if}
 
 										{#if person.notes}
@@ -1357,12 +1593,12 @@
 												Move {p.name} to another show
 											</h3>
 
-											{#if allShows.length === 0}
+											{#if targetShows.length === 0}
 												<p class="m-0 text-sm text-white/50">
 													There is no other show to move them to yet.
 												</p>
 											{:else}
-												{#each allShows as target (showSlug(target.date))}
+												{#each targetShows as target (showSlug(showKey(target)))}
 													<div class="flex flex-wrap items-center gap-2">
 														<span class="text-sm text-white/75">
 															{target.date} &middot; {target.city}
@@ -1424,58 +1660,114 @@
 					No responses yet.
 				</p>
 			{:else}
-				<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
-					{#each bookings as b (b.id)}
-						<li class="border-2 border-white/10 bg-white/5 px-3 py-2">
-							<div class="min-w-0 flex-1">
-								<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-									<span
-										class="text-[15px] leading-tight font-extrabold tracking-[-0.02em] uppercase"
-									>
-										{b.name}
-									</span>
-									{#if b.pronouns}
-										<span class="text-xs text-white/50">({b.pronouns})</span>
-									{/if}
-									<span class="text-xs text-white/50">{b.payment_handle}</span>
-									{#if b.matched_person && isFuzzyMatch(b)}
-										<span class="state-tag tag-match" title="Fuzzy matched to the booked cast">
-											✓ Matched {b.matched_person.name}
+				<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+					<p class="m-0 text-xs text-white/45">
+						{bookings.length}
+						{bookings.length === 1 ? 'submission' : 'submissions'} &middot;
+						{venmoGroups.length}
+						{venmoGroups.length === 1 ? 'unique payment handle' : 'unique payment handles'}
+					</p>
+					<div class="flex flex-wrap gap-2">
+						{#if claimsView === 'venmos'}
+							<button type="button" onclick={copyVenmos} class="page-btn">
+								{venmoCopied ? 'Copied' : 'Copy handles'}
+							</button>
+						{/if}
+						<button
+							type="button"
+							onclick={() => (claimsView = claimsView === 'venmos' ? 'claims' : 'venmos')}
+							aria-pressed={claimsView === 'venmos'}
+							class="page-btn"
+						>
+							{claimsView === 'venmos' ? '← Back to claims' : 'Venmos only'}
+						</button>
+					</div>
+				</div>
+
+				{#if claimsView === 'venmos'}
+					{#if venmoGroups.length === 0}
+						<p
+							class="m-0 border-l-4 border-[var(--yellow)] bg-white/5 px-4 py-6 text-sm text-white/70"
+						>
+							No payment handles on these submissions.
+						</p>
+					{:else}
+						<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+							{#each venmoGroups as group (group.key)}
+								<li
+									class="flex flex-wrap items-center justify-between gap-2 border-2 border-white/10 bg-white/5 px-3 py-2"
+								>
+									<div class="min-w-0">
+										<div class="text-[15px] leading-tight font-extrabold tracking-[-0.02em]">
+											{group.handle}
+										</div>
+										<div class="mt-0.5 text-[11px] text-white/40">
+											{group.names.join(' · ')}
+										</div>
+									</div>
+									{#if group.submissions > 1}
+										<span class="state-tag tag-manual">
+											{group.submissions} submissions
 										</span>
-									{:else if !b.matched_person}
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				{:else}
+					<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+						{#each bookings as b (b.id)}
+							<li class="border-2 border-white/10 bg-white/5 px-3 py-2">
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
 										<span
-											class="state-tag tag-unmatched"
-											title="No booked cast member matched this name"
+											class="text-[15px] leading-tight font-extrabold tracking-[-0.02em] uppercase"
 										>
-											No cast match
+											{b.name}
 										</span>
+										{#if b.pronouns}
+											<span class="text-xs text-white/50">({b.pronouns})</span>
+										{/if}
+										<span class="text-xs text-white/50">{b.payment_handle}</span>
+										{#if b.matched_person && isFuzzyMatch(b)}
+											<span class="state-tag tag-match" title="Fuzzy matched to the booked cast">
+												✓ Matched {b.matched_person.name}
+											</span>
+										{:else if !b.matched_person}
+											<span
+												class="state-tag tag-unmatched"
+												title="No booked cast member matched this name"
+											>
+												No cast match
+											</span>
+										{/if}
+									</div>
+
+									<div class="mt-0.5 text-[11px] text-white/35">
+										{submittedAt(b.created_at)}
+									</div>
+
+									{#if b.wants_to_defend}
+										<div
+											class="mt-1 border-l-2 border-[var(--yellow)] pl-2 text-[13px] leading-snug whitespace-pre-wrap text-white/80"
+										>
+											{b.claim_description || '—'}
+										</div>
+									{:else}
+										<div class="mt-1 text-[10px] font-bold tracking-[2px] text-white/25 uppercase">
+											Not defending
+										</div>
 									{/if}
 								</div>
-
-								<div class="mt-0.5 text-[11px] text-white/35">
-									{submittedAt(b.created_at)}
-								</div>
-
-								{#if b.wants_to_defend}
-									<div
-										class="mt-1 border-l-2 border-[var(--yellow)] pl-2 text-[13px] leading-snug whitespace-pre-wrap text-white/80"
-									>
-										{b.claim_description || '—'}
-									</div>
-								{:else}
-									<div class="mt-1 text-[10px] font-bold tracking-[2px] text-white/25 uppercase">
-										Not defending
-									</div>
-								{/if}
-							</div>
-						</li>
-					{/each}
-				</ul>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			{/if}
 
 			<!-- Who we booked but have not heard from. A fuzzy match above removes
 			someone from this list, so a wrong name pairing can hide a person. -->
-			{#if bookedTotal > 0}
+			{#if claimsView === 'claims' && bookedTotal > 0}
 				<div class="mt-6 flex flex-col gap-3 border-t-2 border-white/10 pt-6">
 					<div class="flex flex-wrap items-baseline justify-between gap-2">
 						<h2 class="m-0 text-xs font-extrabold tracking-[2px] text-white/70 uppercase">

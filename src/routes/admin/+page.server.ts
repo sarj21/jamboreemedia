@@ -156,10 +156,12 @@ type AdminPageData = typeof empty & {
 
 export const load: PageServerLoad = async ({ url }) => {
 	// Fetched once and handed to both the resolver and the page, so the show
-	// tabs and the move targets are rendered from the same read.
-	const allShows = await listAllShows();
+	// tabs and the move targets are rendered from the same read. The active
+	// list is separate: archived shows stay clickable in the tab bar, but they
+	// are not valid destinations for a new appearance.
+	const [allShows, activeShows] = await Promise.all([listAllShows(), listActiveShows()]);
 	const result = await loadAdmin(url, allShows);
-	return { ...result, showList: allShows };
+	return { ...result, showList: allShows, activeShowList: activeShows };
 };
 
 async function loadAdmin(url: URL, allShows: Show[]): Promise<AdminPageData> {
@@ -783,18 +785,31 @@ export const actions: Actions = {
 	/**
 	 * Add someone by hand.
 	 *
-	 * From the cast list there is no show attached; from a show's own list the
-	 * checkbox decides whether they also go straight onto that show.
+	 * From the cast list the show picker decides whether they also go straight
+	 * onto a show; from a show's own list the checkbox does. Either way this
+	 * only inserts: an existing person keeps every appearance they already
+	 * have.
 	 */
 	add: async ({ request, url, cookies }) => {
 		const form = await request.formData();
 		const { slug, show } = await resolveShow(url, form);
 
-		const onThisShow = form.get('on_this_show') === 'true';
-		// `all` is the cast list, where adding a person deliberately attaches
-		// them to no show. Anything else must resolve to a real show.
 		if (!show && slug !== ALL) error(404, 'Show not found');
-		if (onThisShow && !show) error(404, 'Show not found');
+
+		const onThisShow = form.get('on_this_show') === 'true';
+
+		// On the cast list there is no show in the URL, so a target picked in
+		// the form stands in for it. On a show's own page the checkbox decides.
+		let target = show;
+		if (!show && slug === ALL) {
+			const targetSlug = String(form.get('add_show') ?? '').trim();
+			if (targetSlug) {
+				target = findShowBySlug(await listActiveShows(), targetSlug);
+				if (!target) return fail(400, { actionError: 'Pick a show from the list' });
+			}
+		}
+
+		const attach = show ? onThisShow : Boolean(target);
 
 		const name = String(form.get('name') ?? '').trim();
 		if (!name) return fail(400, { addError: 'Name is required', field: 'name' });
@@ -822,7 +837,7 @@ export const actions: Actions = {
 			return fail(500, { actionError: personError ?? 'Could not add that person' });
 		}
 
-		if (onThisShow && show) {
+		if (attach && target) {
 			const username = currentUsername(cookies);
 			if (!username) return fail(401, { actionError: 'Sign in again to add someone' });
 
@@ -834,7 +849,7 @@ export const actions: Actions = {
 				.from('appearances')
 				.insert({
 					person_id: personId,
-					show_date: showKey(show),
+					show_date: showKey(target),
 					status,
 					tier: toTier(form.get('tier')),
 					outreach_status: outreachStatus,
@@ -846,11 +861,57 @@ export const actions: Actions = {
 
 			if (appearanceError) {
 				console.error('appearances insert failed:', appearanceError);
-				return fail(400, { actionError: `They are already on ${show.city}.` });
+				return fail(400, { actionError: `They are already on ${target.city}.` });
 			}
 		}
 
-		return { added: true, alreadyExisted: !created };
+		return {
+			added: true,
+			alreadyExisted: !created,
+			addedTo: attach && target ? target.city : null
+		};
+	},
+
+	/**
+	 * Add an existing person to one more show.
+	 *
+	 * A person can be on any number of shows, so this always inserts a new
+	 * appearance and never touches the ones they already have. The unique
+	 * (person_id, show_date) index turns a repeat into a friendly message.
+	 */
+	addToShow: async ({ request, cookies }) => {
+		const form = await request.formData();
+
+		const username = currentUsername(cookies);
+		if (!username) return fail(401, { actionError: 'Sign in again to add someone' });
+
+		const personId = Number(form.get('person'));
+		if (!Number.isInteger(personId) || personId <= 0) {
+			return fail(400, { actionError: 'Invalid person id' });
+		}
+
+		const targetSlug = String(form.get('target') ?? '');
+		const target = findShowBySlug(await listActiveShows(), targetSlug);
+		if (!target) return fail(400, { actionError: 'Pick a show to add them to' });
+
+		const { error: insertError } = await getSupabase()
+			.from('appearances')
+			.insert({
+				person_id: personId,
+				show_date: showKey(target),
+				status: toStatus(form.get('status')),
+				from_application: false
+			});
+
+		if (insertError) {
+			if (insertError.code === '23505') {
+				return fail(400, { actionError: `They are already on ${target.city}.` });
+			}
+			console.error('appearance add-to-show failed:', insertError);
+			return fail(500, { actionError: insertError.message });
+		}
+
+		return { addedTo: target.city };
 	},
 
 	/**
