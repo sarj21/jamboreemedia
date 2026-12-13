@@ -62,54 +62,65 @@
 	<section
 		class="relative z-[3] mt-[clamp(20px,3vh,36px)] ml-auto flex w-full max-w-[850px] flex-col gap-[clamp(14px,2vh,26px)]"
 	>
-		{#each data.shows as show (show.date + (show.ticketUrl ?? ''))}
-			<div>
-				<div class="mb-2 flex flex-wrap items-center gap-2">
-					{#if show.isNext}
-						<span class="show-tag show-next">Next Show</span>
-					{/if}
-
-					<span class="show-tag" style={`--city-color: ${show.cityColor}`}>
-						{show.city}
-					</span>
-				</div>
-
-				<h2
-					class="m-0 w-full text-[clamp(26px,3.6vw,52px)] leading-[0.9] font-extrabold tracking-[-0.04em] uppercase"
-				>
-					{show.date}
-				</h2>
-
-				{#if show.ticketUrl}
-					<a
-						href={show.ticketUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="group relative mt-[10px] flex w-full items-center justify-between overflow-hidden bg-[var(--yellow)] px-6 py-[10px] ..."
-					>
-						<span
-							class="absolute inset-0 translate-y-full bg-[var(--red)] transition-transform duration-250 group-hover:translate-y-0"
-						></span>
-
-						<span
-							class="relative z-[1] text-[clamp(22px,3.1vw,44px)] leading-[0.8] font-extrabold tracking-[-0.04em] uppercase"
-						>
-							Get Tickets
-						</span>
-
-						<span
-							class="relative z-[1] text-[clamp(22px,3.1vw,40px)] leading-none font-extrabold transition-transform duration-250 group-hover:translate-x-[15px]"
-						>
-							→
-						</span>
-					</a>
-				{:else}
-					<p class="m-0 mt-[10px] text-base font-extrabold tracking-[2px] text-white/50 uppercase">
-						Tickets coming soon
-					</p>
-				{/if}
+		{#if data.shows.length === 0}
+			<div class="border-l-4 border-[var(--yellow)] bg-white/5 p-5">
+				<p class="m-0 text-lg font-bold text-[var(--yellow)]">No shows coming up!</p>
+				<p class="m-0 mt-2 text-sm leading-relaxed text-white/70">
+					Follow us on socials to know when the next one drops.
+				</p>
 			</div>
-		{/each}
+		{:else}
+			{#each data.shows as show (show.date + (show.ticketUrl ?? ''))}
+				<div>
+					<div class="mb-2 flex flex-wrap items-center gap-2">
+						{#if show.isNext}
+							<span class="show-tag show-next">Next Show</span>
+						{/if}
+
+						<span class="show-tag" style={`--city-color: ${show.cityColor}`}>
+							{show.city}
+						</span>
+					</div>
+
+					<h2
+						class="m-0 w-full text-[clamp(26px,3.6vw,52px)] leading-[0.9] font-extrabold tracking-[-0.04em] uppercase"
+					>
+						{show.date}
+					</h2>
+
+					{#if show.ticketUrl}
+						<a
+							href={show.ticketUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="group relative mt-[10px] flex w-full items-center justify-between overflow-hidden bg-[var(--yellow)] px-6 py-[10px] ..."
+						>
+							<span
+								class="absolute inset-0 translate-y-full bg-[var(--red)] transition-transform duration-250 group-hover:translate-y-0"
+							></span>
+
+							<span
+								class="relative z-[1] text-[clamp(22px,3.1vw,44px)] leading-[0.8] font-extrabold tracking-[-0.04em] uppercase"
+							>
+								Get Tickets
+							</span>
+
+							<span
+								class="relative z-[1] text-[clamp(22px,3.1vw,40px)] leading-none font-extrabold transition-transform duration-250 group-hover:translate-x-[15px]"
+							>
+								→
+							</span>
+						</a>
+					{:else}
+						<p
+							class="m-0 mt-[10px] text-base font-extrabold tracking-[2px] text-white/50 uppercase"
+						>
+							Tickets coming soon
+						</p>
+					{/if}
+				</div>
+			{/each}
+		{/if}
 	</section>
 
 	<footer class="mt-auto flex w-full justify-end pt-[16px] text-right text-[15px]">
