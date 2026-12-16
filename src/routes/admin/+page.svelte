@@ -339,6 +339,17 @@
 					</a>
 				{/each}
 			</nav>
+
+			<div class="flex justify-end">
+				<a
+					href={`/admin/export/cast?show=${selected}&scope=${scope}`}
+					class="page-btn"
+					download
+					title="Download this filtered list as a CSV"
+				>
+					Download CSV
+				</a>
+			</div>
 		{/if}
 	</header>
 
@@ -1681,6 +1692,14 @@
 						>
 							{claimsView === 'venmos' ? '← Back to claims' : 'Venmos only'}
 						</button>
+						<a
+							href={`/admin/export/claims?show=${selected}`}
+							class="page-btn"
+							download
+							title="Download these claims as a CSV"
+						>
+							Download claims CSV
+						</a>
 					</div>
 				</div>
 
